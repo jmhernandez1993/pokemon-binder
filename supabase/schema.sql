@@ -1,4 +1,5 @@
--- Gen 1 Binder schema. Paste into the Supabase SQL editor and run once.
+-- Binder app schema (Gen 1 binder + set binders). Paste into the Supabase SQL editor and run once.
+-- An existing database from before set binders needs supabase/migrations/2026-11-07-binders.sql instead.
 --
 -- Two kinds of data live in separate tables on purpose:
 --   * cards, price_history : catalog + prices. Written only by scripts (service role key).
@@ -7,7 +8,7 @@
 
 create table if not exists public.cards (
   id                    text primary key,
-  dex                   int  not null check (dex between 1 and 151),
+  dex                   int,  -- national dex for Gen 1 binder cards; null for set-only cards
   pokemon               text not null,
   card                  text not null,
   set_name              text,
@@ -31,13 +32,15 @@ create table if not exists public.price_history (
   primary key (card_id, price_date)
 );
 
+-- One row per binder per card: each binder tracks its own copy ('gen1', '30c', ...).
 create table if not exists public.ownership (
   user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  collection  text not null default 'gen1',
   card_id     text not null references public.cards (id) on delete cascade,
   owned       boolean not null default false,
   paid_usd    numeric(10, 2) check (paid_usd is null or paid_usd >= 0),
   updated_at  timestamptz not null default now(),
-  primary key (user_id, card_id)
+  primary key (user_id, collection, card_id)
 );
 
 create table if not exists public.binder_picks (

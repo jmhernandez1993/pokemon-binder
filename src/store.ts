@@ -1,5 +1,8 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
-import { seedOwnership, type Ownership, type Prices } from './catalog'
+import { collectionById, collections, emptyOwnership, seedOwnership, type CollectionId, type Ownership, type Prices } from './catalog'
+
+/** The user's records for every binder, keyed by collection. Each binder tracks its own copies. */
+export type Owns = Record<CollectionId, Ownership>
 
 /**
  * Where the user's records live. Two implementations:
@@ -9,19 +12,20 @@ import { seedOwnership, type Ownership, type Prices } from './catalog'
  */
 export interface Backend {
   kind: 'supabase' | 'local'
-  load(): Promise<{ own: Ownership; prices: Prices | null }>
-  setOwned(cardId: string, owned: boolean): Promise<void>
-  setOwnedMany(cardIds: string[], owned: boolean): Promise<void>
-  setPaid(cardId: string, paid: number | null): Promise<void>
-  setPick(dex: number, cardId: string | null): Promise<void>
+  load(): Promise<{ owns: Owns; prices: Prices | null }>
+  setOwned(col: CollectionId, cardId: string, owned: boolean): Promise<void>
+  setOwnedMany(col: CollectionId, cardIds: string[], owned: boolean): Promise<void>
+  setPaid(col: CollectionId, cardId: string, paid: number | null): Promise<void>
+  setPick(col: CollectionId, seq: number, cardId: string | null): Promise<void>
 }
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 export const supabase: SupabaseClient | null = url && anonKey ? createClient(url, anonKey) : null
 
-const LOCAL_KEY = 'gen1-binder:ownership:v1'
-const CACHE_KEY = 'gen1-binder:cache:v1'
+// The Gen 1 key predates other binders; keep it so existing local records still load.
+const localKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:ownership:v1' : `gen1-binder:ownership:${col}:v1`)
+const CACHE_KEY = 'gen1-binder:cache:v2'
 
 function readJSON<T>(key: string): T | null {
   try {
@@ -39,48 +43,53 @@ function writeJSON(key: string, value: unknown) {
   }
 }
 
+const allOwns = (make: (id: CollectionId) => Ownership) => Object.fromEntries(collections.map((c) => [c.id, make(c.id)])) as Owns
+
 /** Last successful load, so the binder paints instantly before the network answers. */
-export const readCache = () => readJSON<{ own: Ownership; prices: Prices | null }>(CACHE_KEY)
-export const writeCache = (v: { own: Ownership; prices: Prices | null }) => writeJSON(CACHE_KEY, v)
+export function readCache(): { owns: Owns; prices: Prices | null } | null {
+  const c = readJSON<{ owns: Partial<Owns>; prices: Prices | null }>(CACHE_KEY)
+  return c && { owns: allOwns((id) => c.owns[id] ?? emptyOwnership()), prices: c.prices }
+}
+export const writeCache = (v: { owns: Owns; prices: Prices | null }) => writeJSON(CACHE_KEY, v)
 
 export function localBackend(): Backend {
-  const get = () => readJSON<Ownership>(LOCAL_KEY) ?? seedOwnership()
-  const update = (fn: (o: Ownership) => void) => {
-    const o = get()
+  const get = (col: CollectionId) => readJSON<Ownership>(localKey(col)) ?? seedOwnership(collectionById(col)!)
+  const update = (col: CollectionId, fn: (o: Ownership) => void) => {
+    const o = get(col)
     fn(o)
-    writeJSON(LOCAL_KEY, o)
+    writeJSON(localKey(col), o)
   }
   return {
     kind: 'local',
     async load() {
-      const own = get()
-      writeJSON(LOCAL_KEY, own)
-      return { own, prices: null }
+      const owns = allOwns(get)
+      for (const c of collections) writeJSON(localKey(c.id), owns[c.id])
+      return { owns, prices: null }
     },
-    async setOwned(id, owned) {
-      update((o) => {
+    async setOwned(col, id, owned) {
+      update(col, (o) => {
         if (owned) o.owned[id] = true
         else delete o.owned[id]
       })
     },
-    async setOwnedMany(ids, owned) {
-      update((o) => {
+    async setOwnedMany(col, ids, owned) {
+      update(col, (o) => {
         for (const id of ids) {
           if (owned) o.owned[id] = true
           else delete o.owned[id]
         }
       })
     },
-    async setPaid(id, paid) {
-      update((o) => {
+    async setPaid(col, id, paid) {
+      update(col, (o) => {
         if (paid == null) delete o.paid[id]
         else o.paid[id] = paid
       })
     },
-    async setPick(dex, id) {
-      update((o) => {
-        if (id) o.picks[dex] = id
-        else delete o.picks[dex]
+    async setPick(col, seq, id) {
+      update(col, (o) => {
+        if (id) o.picks[seq] = id
+        else delete o.picks[seq]
       })
     },
   }
@@ -91,12 +100,14 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
   const check = ({ error }: { error: { message: string } | null }) => {
     if (error) throw new Error(error.message)
   }
+  const OWN_KEY = 'user_id,collection,card_id'
+  const ownCols = 'collection, card_id, owned, paid_usd'
 
   return {
     kind: 'supabase',
     async load() {
       const [ownRes, picksRes, cardsRes] = await Promise.all([
-        db.from('ownership').select('card_id, owned, paid_usd'),
+        db.from('ownership').select(ownCols),
         db.from('binder_picks').select('dex, card_id'),
         db.from('cards').select('id, price_usd, price_date'),
       ])
@@ -105,32 +116,32 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
 
       let ownRows = ownRes.data ?? []
       let pickRows = picksRes.data ?? []
-      if (ownRows.length === 0) {
-        // First sign-in: copy this device's "This device only" records if it has any, otherwise
+      if (!ownRows.some((r) => r.collection === 'gen1')) {
+        // First sign-in: copy this device's "This device only" Gen 1 records if it has any, otherwise
         // the seed export. Insert-only, so it can never overwrite anything already recorded
         // (e.g. from another device signing in first).
-        const start = readJSON<Ownership>(LOCAL_KEY) ?? seedOwnership()
+        const start = readJSON<Ownership>(localKey('gen1')) ?? seedOwnership(collectionById('gen1')!)
         const ids = new Set([...Object.keys(start.owned), ...Object.keys(start.paid)])
-        const rows = [...ids].map((card_id) => ({ user_id, card_id, owned: !!start.owned[card_id], paid_usd: start.paid[card_id] ?? null }))
-        if (rows.length) check(await db.from('ownership').upsert(rows, { onConflict: 'user_id,card_id', ignoreDuplicates: true }))
+        const rows = [...ids].map((card_id) => ({ user_id, collection: 'gen1', card_id, owned: !!start.owned[card_id], paid_usd: start.paid[card_id] ?? null }))
+        if (rows.length) check(await db.from('ownership').upsert(rows, { onConflict: OWN_KEY, ignoreDuplicates: true }))
         const picks = Object.entries(start.picks).map(([dex, card_id]) => ({ user_id, dex: Number(dex), card_id }))
         if (picks.length) check(await db.from('binder_picks').upsert(picks, { onConflict: 'user_id,dex', ignoreDuplicates: true }))
-        const [again, againPicks] = await Promise.all([
-          db.from('ownership').select('card_id, owned, paid_usd'),
-          db.from('binder_picks').select('dex, card_id'),
-        ])
+        const [again, againPicks] = await Promise.all([db.from('ownership').select(ownCols), db.from('binder_picks').select('dex, card_id')])
         check(again)
         check(againPicks)
         ownRows = again.data ?? []
         pickRows = againPicks.data ?? []
       }
 
-      const own: Ownership = { owned: {}, paid: {}, picks: {} }
+      const owns = allOwns(emptyOwnership)
       for (const r of ownRows) {
+        const own = owns[r.collection as CollectionId]
+        if (!own) continue // a binder this version of the app doesn't know yet
         if (r.owned) own.owned[r.card_id] = true
         if (r.paid_usd != null) own.paid[r.card_id] = Number(r.paid_usd)
       }
-      for (const r of pickRows) own.picks[r.dex] = r.card_id
+      // Picks only exist in the Gen 1 binder: set pockets hold exactly one card.
+      for (const r of pickRows) owns.gen1.picks[r.dex] = r.card_id
 
       // Prices: fall back to the bundled seed if the cards table isn't seeded yet.
       let prices: Prices | null = null
@@ -138,20 +149,21 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
         prices = {}
         for (const r of cardsRes.data) prices[r.id] = { price_usd: r.price_usd == null ? null : Number(r.price_usd), price_date: r.price_date }
       }
-      return { own, prices }
+      return { owns, prices }
     },
     // Each write names only the column it changes, so an upsert never clobbers the other field.
-    async setOwned(card_id, owned) {
-      check(await db.from('ownership').upsert({ user_id, card_id, owned }, { onConflict: 'user_id,card_id' }))
+    async setOwned(collection, card_id, owned) {
+      check(await db.from('ownership').upsert({ user_id, collection, card_id, owned }, { onConflict: OWN_KEY }))
     },
-    async setOwnedMany(ids, owned) {
-      const rows = ids.map((card_id) => ({ user_id, card_id, owned }))
-      if (rows.length) check(await db.from('ownership').upsert(rows, { onConflict: 'user_id,card_id' }))
+    async setOwnedMany(collection, ids, owned) {
+      const rows = ids.map((card_id) => ({ user_id, collection, card_id, owned }))
+      if (rows.length) check(await db.from('ownership').upsert(rows, { onConflict: OWN_KEY }))
     },
-    async setPaid(card_id, paid_usd) {
-      check(await db.from('ownership').upsert({ user_id, card_id, paid_usd }, { onConflict: 'user_id,card_id' }))
+    async setPaid(collection, card_id, paid_usd) {
+      check(await db.from('ownership').upsert({ user_id, collection, card_id, paid_usd }, { onConflict: OWN_KEY }))
     },
-    async setPick(dex, card_id) {
+    async setPick(collection, dex, card_id) {
+      if (collection !== 'gen1') throw new Error('Only the Gen 1 binder has a choice of cards per pocket')
       if (card_id) check(await db.from('binder_picks').upsert({ user_id, dex, card_id }, { onConflict: 'user_id,dex' }))
       else check(await db.from('binder_picks').delete().eq('dex', dex))
     },

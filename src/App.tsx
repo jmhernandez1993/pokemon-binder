@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { PAGE_COUNT, buildSlots, computeStats, pageOfDex, withPrices } from './catalog'
+import { buildSlots, collectionById, collections, computeStats, pageOfSeq, withPrices, type CollectionId, type Slot } from './catalog'
 import { localBackend, supabase, supabaseBackend, type Backend } from './store'
 import { useCollection } from './useCollection'
 import { ProgressHeader } from './components/ProgressHeader'
@@ -9,6 +9,7 @@ import { Pager } from './components/Pager'
 import { DetailSheet } from './components/DetailSheet'
 import { JumpTo } from './components/JumpTo'
 import { Planner } from './components/Planner'
+import { CollectionMenu, type CollectionView } from './components/CollectionMenu'
 import { SignIn } from './components/SignIn'
 
 export default function App() {
@@ -31,39 +32,75 @@ export default function App() {
   return <BinderApp key={backend!.kind} backend={backend!} />
 }
 
-const PAGE_KEY = 'gen1-binder:page'
-const savedPage = () => {
+function readStored(key: string) {
   try {
-    const n = Number(localStorage.getItem(PAGE_KEY))
-    return Number.isInteger(n) && n >= 0 && n < PAGE_COUNT ? n : 0
+    return localStorage.getItem(key)
   } catch {
-    return 0
+    return null
+  }
+}
+function writeStored(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* non-fatal */
   }
 }
 
-function BinderApp({ backend }: { backend: Backend }) {
-  const { own, prices, status, error, dismissError, setOwned, setOwnedMany, setPaid, setPick } = useCollection(backend)
-  const cards = useMemo(() => withPrices(prices), [prices])
-  const slots = useMemo(() => buildSlots(cards, own), [cards, own])
-  const stats = useMemo(() => computeStats(slots, cards, own), [slots, cards, own])
+const COLLECTION_KEY = 'gen1-binder:collection'
+// The Gen 1 key predates other binders; keep it so the saved page survives the update.
+const pageKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:page' : `gen1-binder:page:${col}`)
 
-  const [page, setPage] = useState(savedPage)
+function BinderApp({ backend }: { backend: Backend }) {
+  const data = useCollection(backend)
+  const [colId, setColId] = useState<CollectionId>(() => collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
+
+  useEffect(() => writeStored(COLLECTION_KEY, colId), [colId])
+
+  // Every binder's slots and totals: the switcher shows each one's progress.
+  const views = useMemo<CollectionView[]>(
+    () =>
+      collections.map((col) => {
+        const cards = withPrices(col, data.prices)
+        const slots = buildSlots(col, cards, data.owns[col.id])
+        return { col, slots, stats: computeStats(slots, cards, data.owns[col.id]) }
+      }),
+    [data.prices, data.owns],
+  )
+
+  // Remount per binder so page, open sheets and modes start fresh for each.
+  return <BinderView key={colId} views={views} colId={colId} onSwitch={setColId} backend={backend} data={data} />
+}
+
+interface ViewProps {
+  views: CollectionView[]
+  colId: CollectionId
+  onSwitch: (id: CollectionId) => void
+  backend: Backend
+  data: ReturnType<typeof useCollection>
+}
+
+function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
+  const { owns, status, error, dismissError } = data
+  const { col, slots, stats } = views.find((v) => v.col.id === colId)!
+  const own = owns[colId]
+
+  const [page, setPage] = useState(() => {
+    const n = Number(readStored(pageKey(colId)))
+    return Number.isInteger(n) && n >= 0 && n < col.pageCount ? n : 0
+  })
   const [target, setTarget] = useState({ page, seq: 0, smooth: false })
-  const [openDex, setOpenDex] = useState<number | null>(null)
+  const [openSeq, setOpenSeq] = useState<number | null>(null)
   const [jumpOpen, setJumpOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
-  const [flashDex, setFlashDex] = useState<number | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [marking, setMarking] = useState(false)
+  const [flashSeq, setFlashSeq] = useState<number | null>(null)
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(PAGE_KEY, String(page))
-    } catch {
-      /* non-fatal */
-    }
-  }, [page])
+  useEffect(() => writeStored(pageKey(colId), String(page)), [colId, page])
 
   const goTo = (p: number, smooth = true) => {
-    const clamped = Math.max(0, Math.min(PAGE_COUNT - 1, p))
+    const clamped = Math.max(0, Math.min(col.pageCount - 1, p))
     setPage(clamped)
     setTarget((t) => ({ page: clamped, seq: t.seq + 1, smooth }))
   }
@@ -71,9 +108,10 @@ function BinderApp({ backend }: { backend: Backend }) {
   // Arrow keys page through the binder on the Mac.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (openDex != null || jumpOpen || planOpen || (e.target as HTMLElement).closest('input, textarea')) return
+      if (openSeq != null || jumpOpen || planOpen || menuOpen || (e.target as HTMLElement).closest('input, textarea')) return
       if (e.key === 'ArrowRight') goTo(page + 1)
       if (e.key === 'ArrowLeft') goTo(page - 1)
+      if (e.key === 'Escape' && marking) setMarking(false)
       if (e.key === '/') {
         e.preventDefault()
         setJumpOpen(true)
@@ -83,15 +121,35 @@ function BinderApp({ backend }: { backend: Backend }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  const jumpTo = (dex: number) => {
-    goTo(pageOfDex(dex), Math.abs(pageOfDex(dex) - page) <= 2)
-    setFlashDex(dex)
-    window.setTimeout(() => setFlashDex((d) => (d === dex ? null : d)), 1800)
+  const jumpTo = (seq: number) => {
+    goTo(pageOfSeq(seq), Math.abs(pageOfSeq(seq) - page) <= 2)
+    setFlashSeq(seq)
+    window.setTimeout(() => setFlashSeq((s) => (s === seq ? null : s)), 1800)
   }
+
+  /** Quick-mark mode: a one-card pocket toggles; a pocket with a choice of cards opens its sheet. */
+  const quickMark = (slot: Slot) => {
+    if (slot.options.length !== 1) return setOpenSeq(slot.entry.seq)
+    const id = slot.options[0].id
+    void data.setOwned(colId, id, !own.owned[id])
+  }
+
+  /** Other binders that hold their own copy of a card (cards like 30C Articuno sit in two binders). */
+  const elsewhere = (cardId: string) => views.filter((v) => v.col.id !== colId && owns[v.col.id].owned[cardId]).map((v) => v.col.name)
 
   return (
     <div className="app">
-      <ProgressHeader stats={stats} status={status} localOnly={backend.kind === 'local'} onSearch={() => setJumpOpen(true)} onPlan={() => setPlanOpen(true)} />
+      <ProgressHeader
+        collection={col}
+        stats={stats}
+        status={status}
+        localOnly={backend.kind === 'local'}
+        marking={marking}
+        onSwitch={() => setMenuOpen(true)}
+        onMark={() => setMarking((m) => !m)}
+        onPlan={() => setPlanOpen(true)}
+        onSearch={() => setJumpOpen(true)}
+      />
       {error && (
         <div className="toast" role="alert">
           {error}
@@ -100,18 +158,39 @@ function BinderApp({ backend }: { backend: Backend }) {
           </button>
         </div>
       )}
-      <Binder slots={slots} page={page} target={target} flashDex={flashDex} onPageChange={setPage} onOpen={setOpenDex} />
-      <Pager page={page} onGo={(p) => goTo(p)} />
-      <DetailSheet
-        slot={openDex == null ? null : slots[openDex - 1]}
-        own={own}
-        onClose={() => setOpenDex(null)}
-        onOwned={setOwned}
-        onPaid={setPaid}
-        onPick={setPick}
+      <Binder
+        collection={col}
+        slots={slots}
+        page={page}
+        target={target}
+        flashSeq={flashSeq}
+        marking={marking}
+        onPageChange={setPage}
+        onOpen={setOpenSeq}
+        onQuickMark={quickMark}
       />
-      <JumpTo open={jumpOpen} slots={slots} onClose={() => setJumpOpen(false)} onPick={jumpTo} />
-      <Planner open={planOpen} slots={slots} onClose={() => setPlanOpen(false)} onSetOwned={setOwnedMany} />
+      {marking && (
+        <div className="mark-bar" role="status">
+          <span>Tap cards to mark them owned or not.</span>
+          <button className="btn btn-link" onClick={() => setMarking(false)}>
+            Done
+          </button>
+        </div>
+      )}
+      <Pager collection={col} page={page} onGo={(p) => goTo(p)} />
+      <DetailSheet
+        collection={col}
+        slot={openSeq == null ? null : slots[openSeq - 1]}
+        own={own}
+        elsewhere={elsewhere}
+        onClose={() => setOpenSeq(null)}
+        onOwned={(id, v) => data.setOwned(colId, id, v)}
+        onPaid={(id, v) => data.setPaid(colId, id, v)}
+        onPick={(seq, id) => data.setPick(colId, seq, id)}
+      />
+      <JumpTo open={jumpOpen} collection={col} slots={slots} onClose={() => setJumpOpen(false)} onPick={jumpTo} />
+      <Planner open={planOpen} collection={col} slots={slots} onClose={() => setPlanOpen(false)} onSetOwned={(ids, v) => data.setOwnedMany(colId, ids, v)} />
+      <CollectionMenu open={menuOpen} views={views} current={colId} onClose={() => setMenuOpen(false)} onPick={onSwitch} />
     </div>
   )
 }

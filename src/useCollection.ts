@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { seedOwnership, type Ownership, type Prices } from './catalog'
-import { readCache, writeCache, type Backend } from './store'
+import { collections, seedOwnership, type CollectionId, type Ownership, type Prices } from './catalog'
+import { readCache, writeCache, type Backend, type Owns } from './store'
 
 export type SyncStatus = 'loading' | 'synced' | 'saving' | 'offline' | 'error'
 
+const seedOwns = () => Object.fromEntries(collections.map((c) => [c.id, seedOwnership(c)])) as Owns
+
+/** The user's records for every binder, plus card prices. Writes go to one binder at a time. */
 export function useCollection(backend: Backend) {
   const cached = backend.kind === 'supabase' ? readCache() : null
-  const [own, setOwn] = useState<Ownership>(cached?.own ?? seedOwnership())
+  const [owns, setOwns] = useState<Owns>(cached?.owns ?? seedOwns())
   const [prices, setPrices] = useState<Prices | null>(cached?.prices ?? null)
   const [status, setStatus] = useState<SyncStatus>('loading')
   const [error, setError] = useState<string | null>(null)
@@ -16,7 +19,7 @@ export function useCollection(backend: Backend) {
     if (pending.current > 0) return // don't clobber optimistic edits mid-save
     try {
       const data = await backend.load()
-      setOwn(data.own)
+      setOwns(data.owns)
       setPrices(data.prices)
       setStatus('synced')
       setError(null)
@@ -38,23 +41,23 @@ export function useCollection(backend: Backend) {
     }
   }, [reload])
 
-  // Mirror of `own` so a failed save can roll back to exactly what was on screen before it.
-  const ownRef = useRef(own)
+  // Mirror of `owns` so a failed save can roll back to exactly what was on screen before it.
+  const ownsRef = useRef(owns)
   useEffect(() => {
-    ownRef.current = own
-  }, [own])
+    ownsRef.current = owns
+  }, [owns])
 
   useEffect(() => {
-    if (backend.kind === 'supabase' && status === 'synced') writeCache({ own, prices })
-  }, [backend, own, prices, status])
+    if (backend.kind === 'supabase' && status === 'synced') writeCache({ owns, prices })
+  }, [backend, owns, prices, status])
 
   /** Apply locally first, then persist; roll back if the save fails. Resolves to whether it saved. */
   const mutate = useCallback(
-    async (apply: (o: Ownership) => Ownership, save: () => Promise<void>): Promise<boolean> => {
-      const before = ownRef.current
-      const next = apply(before)
-      ownRef.current = next
-      setOwn(next)
+    async (col: CollectionId, apply: (o: Ownership) => Ownership, save: () => Promise<void>): Promise<boolean> => {
+      const before = ownsRef.current
+      const next = { ...before, [col]: apply(before[col]) }
+      ownsRef.current = next
+      setOwns(next)
       pending.current++
       setStatus('saving')
       try {
@@ -63,8 +66,10 @@ export function useCollection(backend: Backend) {
         setError(null)
         return true
       } catch (e) {
-        ownRef.current = before
-        setOwn(before)
+        // Only undo this binder's change; another binder may have saved in the meantime.
+        const rolled = { ...ownsRef.current, [col]: before[col] }
+        ownsRef.current = rolled
+        setOwns(rolled)
         setStatus('error')
         setError(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`)
         return false
@@ -75,19 +80,9 @@ export function useCollection(backend: Backend) {
     [],
   )
 
-  const setOwned = (id: string, owned: boolean) =>
+  const setOwnedMany = (col: CollectionId, ids: string[], owned: boolean) =>
     mutate(
-      (o) => {
-        const next = { ...o.owned }
-        if (owned) next[id] = true
-        else delete next[id]
-        return { ...o, owned: next }
-      },
-      () => backend.setOwned(id, owned),
-    )
-
-  const setOwnedMany = (ids: string[], owned: boolean) =>
-    mutate(
+      col,
       (o) => {
         const next = { ...o.owned }
         for (const id of ids) {
@@ -96,30 +91,34 @@ export function useCollection(backend: Backend) {
         }
         return { ...o, owned: next }
       },
-      () => backend.setOwnedMany(ids, owned),
+      () => (ids.length === 1 ? backend.setOwned(col, ids[0], owned) : backend.setOwnedMany(col, ids, owned)),
     )
 
-  const setPaid = (id: string, paid: number | null) =>
+  const setOwned = (col: CollectionId, id: string, owned: boolean) => setOwnedMany(col, [id], owned)
+
+  const setPaid = (col: CollectionId, id: string, paid: number | null) =>
     mutate(
+      col,
       (o) => {
         const next = { ...o.paid }
         if (paid == null) delete next[id]
         else next[id] = paid
         return { ...o, paid: next }
       },
-      () => backend.setPaid(id, paid),
+      () => backend.setPaid(col, id, paid),
     )
 
-  const setPick = (dex: number, id: string | null) =>
+  const setPick = (col: CollectionId, seq: number, id: string | null) =>
     mutate(
+      col,
       (o) => {
         const next = { ...o.picks }
-        if (id) next[dex] = id
-        else delete next[dex]
+        if (id) next[seq] = id
+        else delete next[seq]
         return { ...o, picks: next }
       },
-      () => backend.setPick(dex, id),
+      () => backend.setPick(col, seq, id),
     )
 
-  return { own, prices, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
+  return { owns, prices, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
 }

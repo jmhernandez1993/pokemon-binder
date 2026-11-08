@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { buyUrl, dexLabel, imageUrl, usd, type Card, type Ownership, type Slot } from '../catalog'
+import { buyUrl, imageUrl, usd, type Card, type Collection, type Ownership, type Slot } from '../catalog'
 
 interface Props {
+  collection: Collection
   slot: Slot | null
   own: Ownership
+  /** Names of other binders that hold their own copy of a card. */
+  elsewhere: (cardId: string) => string[]
   onClose: () => void
   onOwned: (id: string, owned: boolean) => void
   onPaid: (id: string, paid: number | null) => void
-  onPick: (dex: number, id: string | null) => void
+  onPick: (seq: number, id: string | null) => void
 }
 
-export function DetailSheet({ slot, own, onClose, onOwned, onPaid, onPick }: Props) {
+export function DetailSheet({ collection, slot, own, elsewhere, onClose, onOwned, onPaid, onPick }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
 
@@ -20,7 +23,7 @@ export function DetailSheet({ slot, own, onClose, onOwned, onPaid, onPick }: Pro
     if (slot && !d.open) d.showModal()
     if (!slot && d.open) d.close()
     setPreviewId(null)
-  }, [slot?.pokemon.dex]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [slot?.entry.seq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const preview = slot ? (slot.options.find((c) => c.id === previewId) ?? slot.shown ?? slot.options[0] ?? null) : null
   const multiOwned = (slot?.ownedCards.length ?? 0) > 1
@@ -36,8 +39,11 @@ export function DetailSheet({ slot, own, onClose, onOwned, onPaid, onPick }: Pro
         <div className="sheet-body">
           <div className="sheet-head">
             <div>
-              <div className="muted small">{dexLabel(slot.pokemon.dex)}</div>
-              <h2>{slot.pokemon.name}</h2>
+              <div className="muted small">
+                {slot.entry.code}
+                {collection.kind === 'set' && ` · ${collection.name}`}
+              </div>
+              <h2>{slot.entry.name}</h2>
             </div>
             <span className={`badge state-${slot.state}`}>
               {slot.state === 'collected' ? 'Collected' : slot.state === 'missing' ? 'Missing' : 'No eligible card'}
@@ -57,7 +63,7 @@ export function DetailSheet({ slot, own, onClose, onOwned, onPaid, onPick }: Pro
           )}
 
           {slot.options.length === 0 ? (
-            <p className="muted">No eligible full-art card exists for {slot.pokemon.name} yet.</p>
+            <p className="muted">No eligible full-art card exists for {slot.entry.name} yet.</p>
           ) : (
             <ul className="options">
               {slot.options.map((c) => (
@@ -66,14 +72,15 @@ export function DetailSheet({ slot, own, onClose, onOwned, onPaid, onPick }: Pro
                   card={c}
                   owned={!!own.owned[c.id]}
                   paid={own.paid[c.id] ?? null}
-                  isCheapest={slot.state === 'missing' && slot.shown?.id === c.id}
+                  isCheapest={slot.state === 'missing' && slot.options.length > 1 && slot.shown?.id === c.id}
                   isBinderCard={slot.state === 'collected' && slot.shown?.id === c.id}
                   showPick={multiOwned && !!own.owned[c.id]}
+                  elsewhere={elsewhere(c.id)}
                   isPreview={preview?.id === c.id}
                   onPreview={() => setPreviewId(c.id)}
                   onOwned={(v) => onOwned(c.id, v)}
                   onPaid={(v) => onPaid(c.id, v)}
-                  onPick={() => onPick(slot.pokemon.dex, c.id)}
+                  onPick={() => onPick(slot.entry.seq, c.id)}
                 />
               ))}
             </ul>
@@ -91,6 +98,7 @@ interface RowProps {
   isCheapest: boolean
   isBinderCard: boolean
   showPick: boolean
+  elsewhere: string[]
   isPreview: boolean
   onPreview: () => void
   onOwned: (owned: boolean) => void
@@ -98,7 +106,7 @@ interface RowProps {
   onPick: () => void
 }
 
-function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, isPreview, onPreview, onOwned, onPaid, onPick }: RowProps) {
+function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, elsewhere, isPreview, onPreview, onOwned, onPaid, onPick }: RowProps) {
   const buy = buyUrl(c)
   const notPickable = !c.pickable ? (c.language === 'JP' ? 'Japanese, never suggested' : `${c.tier}, never suggested`) : null
 
@@ -117,6 +125,7 @@ function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, i
             {c.language === 'JP' && <span className="tag tag-jp">JP</span>} {c.set_name} · {c.number}
           </div>
           {notPickable && <div className="muted small">{notPickable}</div>}
+          {elsewhere.length > 0 && <div className="muted small">You also have a copy in {elsewhere.join(' and ')}.</div>}
         </div>
         <div className="option-price">
           <div className="price">{usd(c.price_usd)}</div>

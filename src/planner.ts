@@ -57,7 +57,7 @@ export function allowed(c: Card, f: PlanFilters): boolean {
   return true
 }
 
-const byPrice = (a: PlanItem, b: PlanItem) => a.cents - b.cents || a.slot.pokemon.dex - b.slot.pokemon.dex
+const byPrice = (a: PlanItem, b: PlanItem) => a.cents - b.cents || a.slot.entry.seq - b.slot.entry.seq
 
 export function candidates(slots: Slot[], f: PlanFilters): { items: PlanItem[]; filteredOut: Slot[] } {
   const items: PlanItem[] = []
@@ -103,12 +103,14 @@ export function bigTickets(sorted: PlanItem[], budget: number) {
 const sameCards = (a: Cart, b: Cart) =>
   a.items.length === b.items.length && a.items.every((it) => b.items.some((o) => o.card.id === it.card.id))
 
-export function plan(slots: Slot[], f: PlanFilters, budget: number): Plan {
+/** `filters` is null for a set binder: every card is needed, so there's nothing to filter out. */
+export function plan(slots: Slot[], filters: PlanFilters | null, budget: number): Plan {
+  const f = filters ?? NO_FILTERS
   const { items, filteredOut } = candidates(slots, f)
   const carts: Cart[] = [
     { key: 'most', label: 'Most cards', blurb: 'Cheapest first: the most slots this budget can fill.', ...mostCards(items, budget) },
   ]
-  if (!f.noGallery) {
+  if (filters && !filters.noGallery) {
     const noGallery = candidates(slots, { ...f, noGallery: true }).items
     carts.push({
       key: 'no-gallery',

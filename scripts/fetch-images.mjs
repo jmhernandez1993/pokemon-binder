@@ -1,4 +1,4 @@
-// One-time image download. For every card in the catalog:
+// One-time image download. For every card in every binder's catalog:
 //   1. Read its Limitless page (large card image + the TCGplayer product IDs it links to).
 //   2. Download the TCGplayer CDN image when the catalog's product ID is confirmed by Limitless
 //      (or Limitless has no TCGplayer link to compare against); otherwise use the Limitless image.
@@ -6,11 +6,12 @@
 // Re-running skips cards whose images already exist. Pass --force to redo them all.
 // A report of product-ID mismatches and failures is written to scripts/output/images-report.json.
 
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises'
+import { writeFile, mkdir, access } from 'node:fs/promises'
 import sharp from 'sharp'
+import { allCatalogCards } from './lib/catalogs.mjs'
 
 const root = new URL('..', import.meta.url)
-const catalog = JSON.parse(await readFile(new URL('src/data/catalog.json', root), 'utf8'))
+const cards = await allCatalogCards()
 const force = process.argv.includes('--force')
 const UA = 'Mozilla/5.0 (gen1-binder image fetch; personal use)'
 
@@ -83,7 +84,7 @@ async function processCard(card) {
   return 'failed'
 }
 
-const queue = [...catalog.options]
+const queue = [...cards]
 const counts = {}
 async function worker() {
   for (let card; (card = queue.shift()); ) {
@@ -95,7 +96,7 @@ async function worker() {
       result = 'failed'
     }
     counts[result] = (counts[result] ?? 0) + 1
-    process.stdout.write(`\r${catalog.options.length - queue.length}/${catalog.options.length} ${JSON.stringify(counts)}   `)
+    process.stdout.write(`\r${cards.length - queue.length}/${cards.length} ${JSON.stringify(counts)}   `)
     await sleep(250) // be polite to Limitless
   }
 }

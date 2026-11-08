@@ -7,10 +7,13 @@
 // Without them (or with --dry-run): compares against src/data/catalog.json and only prints a report.
 // Japanese prices (PriceCharting) are not refreshed here.
 
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { writeFile, mkdir } from 'node:fs/promises'
 import { createClient } from '@supabase/supabase-js'
+import { allCatalogCards } from './lib/catalogs.mjs'
 
-const QUERY = 'dex<=151 lang:en o:pokedex d:l show:all'
+// One search per binder: Gen 1 Pokémon across all sets, then each tracked set in full
+// (it also has trainers and non-Gen 1 Pokémon).
+const QUERIES = ['dex<=151 lang:en o:pokedex d:l show:all', 'set:30C lang:en d:l show:all']
 const UA = 'Mozilla/5.0 (gen1-binder price refresh; personal use, weekly)'
 const MIN_COVERAGE = 0.8 // abort without writing if Limitless suddenly matches far fewer cards
 const today = new Date().toISOString().slice(0, 10)
@@ -30,9 +33,9 @@ export function limitlessKey(setCode, number) {
   return `${setCode}|${n}`
 }
 
-async function fetchPage(page) {
+async function fetchPage(query, page) {
   const url = new URL('https://limitlesstcg.com/cards')
-  url.searchParams.set('q', QUERY)
+  url.searchParams.set('q', query)
   if (page > 1) url.searchParams.set('page', String(page))
   for (let attempt = 1; ; attempt++) {
     try {
@@ -60,20 +63,22 @@ function parsePage(html, prices) {
 
 async function scrape() {
   const prices = new Map()
-  const pages = parsePage(await fetchPage(1), prices)
-  for (let p = 2; p <= pages; p++) {
-    await new Promise((r) => setTimeout(r, 1500))
-    parsePage(await fetchPage(p), prices)
+  let total = 0
+  for (const query of QUERIES) {
+    if (total) await new Promise((r) => setTimeout(r, 1500))
+    const pages = parsePage(await fetchPage(query, 1), prices)
+    for (let p = 2; p <= pages; p++) {
+      await new Promise((r) => setTimeout(r, 1500))
+      parsePage(await fetchPage(query, p), prices)
+    }
+    total += pages
   }
-  console.log(`Limitless: ${prices.size} priced English cards across ${pages} page(s).`)
+  console.log(`Limitless: ${prices.size} priced English cards across ${total} page(s).`)
   return prices
 }
 
 async function loadCards(db) {
-  if (!db) {
-    const catalog = JSON.parse(await readFile(new URL('../src/data/catalog.json', import.meta.url), 'utf8'))
-    return catalog.options
-  }
+  if (!db) return allCatalogCards()
   const { data, error } = await db.from('cards').select('id, card, set_code, number, language, price_usd')
   if (error) throw new Error(`Reading cards: ${error.message}`)
   return data

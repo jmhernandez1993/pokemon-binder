@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { buyUrl, dexLabel, imageUrl, usd, type Slot } from '../catalog'
+import { buyUrl, imageUrl, usd, type Collection, type CollectionId, type Slot } from '../catalog'
 import { NO_FILTERS, plan, toCents, type CartKey, type PlanFilters, type PlanItem } from '../planner'
 
 interface Props {
   open: boolean
+  collection: Collection
   slots: Slot[]
   onClose: () => void
   /** Resolves to false if the save failed (the change is rolled back). */
   onSetOwned: (ids: string[], owned: boolean) => Promise<boolean>
 }
 
-const STORE_KEY = 'gen1-binder:planner:v1'
+// The Gen 1 key predates other binders; keep it so the saved budget survives the update.
+const storeKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:planner:v1' : `gen1-binder:planner:${col}:v1`)
 const PRESETS = [10, 25, 50, 100]
 
 interface Saved {
@@ -18,9 +20,9 @@ interface Saved {
   filters: PlanFilters
 }
 
-function readSaved(): Saved {
+function readSaved(col: CollectionId): Saved {
   try {
-    const s = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null') as Partial<Saved> | null
+    const s = JSON.parse(localStorage.getItem(storeKey(col)) ?? 'null') as Partial<Saved> | null
     return { budget: typeof s?.budget === 'string' ? s.budget : '', filters: { ...NO_FILTERS, ...s?.filters } }
   } catch {
     return { budget: '', filters: NO_FILTERS }
@@ -40,11 +42,13 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 type Done = { ids: string[]; budget: string } | { failed: true }
 
-export function Planner({ open, slots, onClose, onSetOwned }: Props) {
+export function Planner({ open, collection, slots, onClose, onSetOwned }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const closeBtn = useRef<HTMLButtonElement>(null)
-  const [saved] = useState(readSaved)
+  const [saved] = useState(() => readSaved(collection.id))
+  // Filters only make sense in the Gen 1 binder; a set needs every card.
+  const hasFilters = collection.kind === 'binder'
   const [budgetText, setBudgetText] = useState(saved.budget)
   const [filters, setFilters] = useState(saved.filters)
   const [cartKey, setCartKey] = useState<CartKey>('most')
@@ -65,14 +69,14 @@ export function Planner({ open, slots, onClose, onSetOwned }: Props) {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ budget: budgetText, filters }))
+      localStorage.setItem(storeKey(collection.id), JSON.stringify({ budget: budgetText, filters }))
     } catch {
       /* non-fatal */
     }
-  }, [budgetText, filters])
+  }, [collection.id, budgetText, filters])
 
   const budget = parseBudget(budgetText)
-  const result = useMemo(() => plan(slots, filters, budget ?? 0), [slots, filters, budget])
+  const result = useMemo(() => plan(slots, hasFilters ? filters : null, budget ?? 0), [slots, hasFilters, filters, budget])
   const everything = result.candidates.reduce((sum, it) => sum + it.cents, 0)
   const cart = result.carts.find((c) => c.key === cartKey) ?? result.carts[0] ?? null
   const cheapest = result.candidates[0] ?? null
@@ -149,16 +153,20 @@ export function Planner({ open, slots, onClose, onSetOwned }: Props) {
           )}
         </div>
 
-        <div className="chips filters" aria-label="Filters">
-          <FilterChip on={filters.noRegional} onClick={() => toggle('noRegional')} label="No regional" />
-          <FilterChip on={filters.noFullArt} onClick={() => toggle('noFullArt')} label="No Full Arts" />
-          <FilterChip on={filters.noGallery} onClick={() => toggle('noGallery')} label="No gallery" />
-        </div>
-        <p className="muted tiny filter-note">
-          English cards only.
-          {filters.noRegional && ' Regional forms: Alolan, Galarian, Hisuian, Paldean.'}
-          {result.filteredOut.length > 0 && ` Filters leave out ${names(result.filteredOut)}.`}
-        </p>
+        {hasFilters && (
+          <>
+            <div className="chips filters" aria-label="Filters">
+              <FilterChip on={filters.noRegional} onClick={() => toggle('noRegional')} label="No regional" />
+              <FilterChip on={filters.noFullArt} onClick={() => toggle('noFullArt')} label="No Full Arts" />
+              <FilterChip on={filters.noGallery} onClick={() => toggle('noGallery')} label="No gallery" />
+            </div>
+            <p className="muted tiny filter-note">
+              English cards only.
+              {filters.noRegional && ' Regional forms: Alolan, Galarian, Hisuian, Paldean.'}
+              {result.filteredOut.length > 0 && ` Filters leave out ${names(result.filteredOut)}.`}
+            </p>
+          </>
+        )}
 
         {done && 'failed' in done && (
           <p className="banner banner-error" role="alert">
@@ -233,7 +241,9 @@ export function Planner({ open, slots, onClose, onSetOwned }: Props) {
                 </ul>
               </>
             ) : (
-              <p className="muted small next-label">This fills every missing slot you can buy with these filters.</p>
+              <p className="muted small next-label">
+                {hasFilters ? 'This fills every missing slot you can buy with these filters.' : `This completes ${collection.name}.`}
+              </p>
             )}
           </>
         )}
@@ -269,7 +279,7 @@ function PlanRow({ item: { card: c, slot, cents }, note, dashed }: { item: PlanI
         <img src={imageUrl(c.id, 'sm')} alt="" loading="lazy" />
         <span className="plan-info">
           <span className="plan-name">
-            <span className="muted">{dexLabel(slot.pokemon.dex)}</span> {slot.pokemon.name}
+            <span className="muted">{slot.entry.code}</span> {slot.entry.name}
           </span>
           <span className="muted small">
             <span className="tag">{c.tier}</span>
@@ -286,7 +296,7 @@ function PlanRow({ item: { card: c, slot, cents }, note, dashed }: { item: PlanI
 }
 
 function names(slots: Slot[]) {
-  const shown = slots.slice(0, 4).map((s) => s.pokemon.name)
+  const shown = slots.slice(0, 4).map((s) => s.entry.name)
   const rest = slots.length - shown.length
   return rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(slots.length === 2 ? ' and ' : ', ')
 }

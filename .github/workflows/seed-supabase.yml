@@ -1,7 +1,7 @@
 name: Seed Supabase catalog
 
-# Run once by hand after creating the Supabase tables. Insert-only: existing cards are left
-# as they are, and ownership is never read or written.
+# Run by hand after creating the Supabase tables, and again whenever cards are added to a catalog.
+# Insert-only: existing cards are left as they are, and ownership is never written.
 on:
   workflow_dispatch:
 

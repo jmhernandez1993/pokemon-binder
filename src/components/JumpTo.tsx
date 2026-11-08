@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { dexLabel, type Slot } from '../catalog'
+import type { Collection, Slot } from '../catalog'
 
 interface Props {
   open: boolean
+  collection: Collection
   slots: Slot[]
   onClose: () => void
-  onPick: (dex: number) => void
+  onPick: (seq: number) => void
 }
 
 const normalize = (s: string) =>
@@ -15,7 +16,10 @@ const normalize = (s: string) =>
     .replace(/[̀-ͯ]/g, '') // Nidoran♀ / Flabébé-style accents
     .replace(/[^a-z0-9]/g, '')
 
-export function JumpTo({ open, slots, onClose, onPick }: Props) {
+/** "#025" → "25", "007" → "7", "CC12" → "cc12": how a pocket number is typed. */
+const codeKey = (code: string) => code.replace(/^#/, '').replace(/^0+(?=\d)/, '').toLowerCase()
+
+export function JumpTo({ open, collection, slots, onClose, onPick }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [q, setQ] = useState('')
 
@@ -30,16 +34,17 @@ export function JumpTo({ open, slots, onClose, onPick }: Props) {
   }, [open])
 
   const results = useMemo(() => {
-    const raw = q.trim().replace(/^#/, '')
+    const raw = q.trim()
     if (!raw) return []
-    if (/^\d+$/.test(raw)) {
-      const n = Number(raw)
-      return slots.filter((s) => s.pokemon.dex === n || String(s.pokemon.dex).startsWith(raw)).slice(0, 12)
+    if (/^#?\d+$|^cc\d*$/i.test(raw)) {
+      const k = codeKey(raw)
+      const exact = slots.filter((s) => codeKey(s.entry.code) === k)
+      return [...exact, ...slots.filter((s) => !exact.includes(s) && codeKey(s.entry.code).startsWith(k))].slice(0, 12)
     }
     const nq = normalize(raw)
-    const starts = slots.filter((s) => normalize(s.pokemon.name).startsWith(nq))
-    const contains = slots.filter((s) => !starts.includes(s) && normalize(s.pokemon.name).includes(nq))
-    return [...starts, ...contains].slice(0, 12)
+    const starts = slots.filter((s) => normalize(s.entry.name).startsWith(nq))
+    const contains = slots.filter((s) => !starts.includes(s) && normalize(s.entry.name).includes(nq))
+    return [...starts, ...contains].slice(0, 40)
   }, [q, slots])
 
   const choose = (dex: number) => {
@@ -53,16 +58,16 @@ export function JumpTo({ open, slots, onClose, onPick }: Props) {
         method="dialog"
         onSubmit={(e) => {
           e.preventDefault()
-          if (results[0]) choose(results[0].pokemon.dex)
+          if (results[0]) choose(results[0].entry.seq)
         }}
       >
         <input
           type="search"
           autoFocus
-          placeholder="Name or number, e.g. Pikachu or 25"
+          placeholder={collection.kind === 'set' ? 'Name or number, e.g. Mew or 151' : 'Name or number, e.g. Pikachu or 25'}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          aria-label="Jump to a Pokémon"
+          aria-label={collection.kind === 'set' ? 'Jump to a card' : 'Jump to a Pokémon'}
           enterKeyHint="go"
           autoComplete="off"
           autoCorrect="off"
@@ -71,10 +76,10 @@ export function JumpTo({ open, slots, onClose, onPick }: Props) {
       </form>
       <ul className="jump-results">
         {results.map((s) => (
-          <li key={s.pokemon.dex}>
-            <button onClick={() => choose(s.pokemon.dex)}>
-              <span className="dex">{dexLabel(s.pokemon.dex)}</span>
-              <span className="name">{s.pokemon.name}</span>
+          <li key={s.entry.seq}>
+            <button onClick={() => choose(s.entry.seq)}>
+              <span className="dex">{s.entry.code}</span>
+              <span className="name">{s.entry.name}</span>
               <span className={`badge state-${s.state}`}>{s.state === 'collected' ? 'Collected' : s.state === 'missing' ? 'Missing' : 'None yet'}</span>
             </button>
           </li>

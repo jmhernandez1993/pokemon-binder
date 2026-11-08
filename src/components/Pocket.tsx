@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react'
-import { buyUrl, dexLabel, imageUrl, usd, type Slot } from '../catalog'
+import { buyUrl, imageUrl, usd, type Slot } from '../catalog'
 
 interface Props {
   slot: Slot
   flash: boolean
-  onOpen: (dex: number) => void
+  /** Quick-mark mode: tapping marks the card owned / not owned instead of opening the store. */
+  marking: boolean
+  onOpen: (seq: number) => void
+  onQuickMark: (slot: Slot) => void
 }
 
 const LONG_PRESS_MS = 450
@@ -68,12 +71,12 @@ function CardImage({ id, alt }: { id: string; alt: string }) {
   return <img src={imageUrl(id, 'sm')} alt={alt} loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
 }
 
-export function Pocket({ slot, flash, onOpen }: Props) {
-  const { pokemon: p, state, shown } = slot
-  const longPress = useLongPress(() => onOpen(p.dex))
+export function Pocket({ slot, flash, marking, onOpen, onQuickMark }: Props) {
+  const { entry: p, state, shown } = slot
+  const longPress = useLongPress(() => onOpen(p.seq))
   const label = (
     <div className="pocket-label">
-      <span className="dex">{dexLabel(p.dex)}</span> <span className="name">{p.name}</span>
+      <span className="dex">{p.code}</span> <span className="name">{p.name}</span>
     </div>
   )
   const cls = `pocket pocket-${state}${flash ? ' flash' : ''}`
@@ -87,10 +90,29 @@ export function Pocket({ slot, flash, onOpen }: Props) {
     )
   }
 
+  if (marking) {
+    const owned = state === 'collected'
+    const choice = slot.options.length > 1
+    return (
+      <div className={cls}>
+        <button
+          className="sleeve"
+          onClick={() => onQuickMark(slot)}
+          aria-pressed={choice ? undefined : owned}
+          aria-label={`${p.name}: ${owned ? 'owned' : 'missing'}. ${choice ? 'Choose which card you own' : owned ? 'Mark as not owned' : 'Mark as owned'}`}
+        >
+          <CardImage id={shown.id} alt={shown.card} />
+          {owned && <span className="mark-check" aria-hidden="true">✓</span>}
+        </button>
+        {label}
+      </div>
+    )
+  }
+
   if (state === 'collected') {
     return (
       <div className={cls}>
-        <button className="sleeve" onClick={() => onOpen(p.dex)} aria-label={`${p.name}: collected, ${shown.card}. Show details`}>
+        <button className="sleeve" onClick={() => onOpen(p.seq)} aria-label={`${p.name}: collected, ${shown.card}. Show details`}>
           <CardImage id={shown.id} alt={shown.card} />
         </button>
         {label}
@@ -113,7 +135,7 @@ export function Pocket({ slot, flash, onOpen }: Props) {
         <CardImage id={shown.id} alt={shown.card} />
         <span className="price-chip">{usd(shown.price_usd, shown.price_usd! >= 100 ? 0 : 2)}</span>
       </a>
-      <button className="info-btn" onClick={() => onOpen(p.dex)} aria-label={`${p.name} details`}>
+      <button className="info-btn" onClick={() => onOpen(p.seq)} aria-label={`${p.name} details`}>
         i
       </button>
       {label}

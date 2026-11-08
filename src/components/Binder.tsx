@@ -1,18 +1,21 @@
 import { useEffect, useRef } from 'react'
-import { PAGE_COUNT, POCKETS_PER_PAGE, pageRange, type Slot } from '../catalog'
+import { POCKETS_PER_PAGE, pageLabel, type Collection, type Slot } from '../catalog'
 import { Pocket } from './Pocket'
 
 interface Props {
+  collection: Collection
   slots: Slot[]
   page: number
   /** Changing `seq` scrolls to `page` (used for jump-to, arrows and dots). */
   target: { page: number; seq: number; smooth: boolean }
-  flashDex: number | null
+  flashSeq: number | null
+  marking: boolean
   onPageChange: (page: number) => void
-  onOpen: (dex: number) => void
+  onOpen: (seq: number) => void
+  onQuickMark: (slot: Slot) => void
 }
 
-export function Binder({ slots, page, target, flashDex, onPageChange, onOpen }: Props) {
+export function Binder({ collection, slots, page, target, flashSeq, marking, onPageChange, onOpen, onQuickMark }: Props) {
   const scroller = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -43,24 +46,23 @@ export function Binder({ slots, page, target, flashDex, onPageChange, onOpen }: 
     const el = scroller.current
     if (!el) return
     const p = Math.round(el.scrollLeft / el.clientWidth)
-    if (p !== page && p >= 0 && p < PAGE_COUNT) onPageChange(p)
+    if (p !== page && p >= 0 && p < collection.pageCount) onPageChange(p)
   }
 
   return (
-    <div className="binder" ref={scroller} onScroll={onScroll}>
-      {Array.from({ length: PAGE_COUNT }, (_, i) => {
-        const { first, last } = pageRange(i)
+    <div className={`binder${marking ? ' marking' : ''}`} ref={scroller} onScroll={onScroll}>
+      {Array.from({ length: collection.pageCount }, (_, i) => {
         const pageSlots = slots.slice(i * POCKETS_PER_PAGE, (i + 1) * POCKETS_PER_PAGE)
         // Only mount images on nearby pages; far pages render empty sleeves until approached.
         const near = Math.abs(i - page) <= 1
         return (
-          <section className="page" key={i} aria-label={`Page ${i + 1}, #${first} to #${last}`} aria-hidden={i !== page}>
+          <section className="page" key={i} aria-label={`Page ${i + 1}, ${pageLabel(collection, i)}`} aria-hidden={i !== page}>
             <div className="grid">
               {pageSlots.map((s) =>
                 near ? (
-                  <Pocket key={s.pokemon.dex} slot={s} flash={flashDex === s.pokemon.dex} onOpen={onOpen} />
+                  <Pocket key={s.entry.seq} slot={s} flash={flashSeq === s.entry.seq} marking={marking} onOpen={onOpen} onQuickMark={onQuickMark} />
                 ) : (
-                  <div key={s.pokemon.dex} className="pocket pocket-placeholder">
+                  <div key={s.entry.seq} className="pocket pocket-placeholder">
                     <div className="sleeve" />
                     <div className="pocket-label" />
                   </div>

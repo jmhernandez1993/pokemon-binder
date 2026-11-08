@@ -132,6 +132,41 @@ button {
   letter-spacing: -0.01em;
   margin: 0;
   flex: 1;
+  min-width: 0;
+}
+.title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  margin-left: -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.title-btn:hover {
+  background: var(--surface-2);
+}
+.title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title-btn svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .sync {
@@ -176,6 +211,10 @@ button {
 .icon-btn:disabled {
   opacity: 0.25;
   cursor: default;
+}
+.icon-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .progress {
@@ -391,6 +430,41 @@ button {
     outline: 3px solid transparent;
     outline-offset: 2px;
   }
+}
+
+/* ---------- Quick-mark mode ---------- */
+
+.binder.marking .pocket-missing .sleeve {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.mark-check {
+  position: absolute;
+  top: 5%;
+  right: 6%;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--good);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+.mark-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 16px 2px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
 }
 
 /* ---------- Pager ---------- */
@@ -771,6 +845,54 @@ dialog::backdrop {
 }
 .jump-empty {
   padding: 10px 16px;
+}
+
+/* ---------- Binder switcher ---------- */
+
+.menu {
+  width: min(100% - 32px, 420px);
+  margin: calc(env(safe-area-inset-top) + 50px) auto auto;
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+}
+.menu button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--surface-2);
+}
+.menu-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.menu-name {
+  font-size: 16px;
+  font-weight: 650;
+}
+.menu-check {
+  width: 18px;
+  color: var(--accent);
+  font-weight: 700;
+}
+.menu .bar {
+  height: 4px;
+  margin: 2px 10px 10px;
 }
 
 /* ---------- Budget planner ---------- */
