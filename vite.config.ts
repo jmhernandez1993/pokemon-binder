@@ -30,6 +30,8 @@ export default defineConfig({
         // App shell is precached; card images (~23 MB) are cached on first view instead.
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
         globIgnores: ['cards/**'],
+        // Price-drop notifications (public/push-sw.js).
+        importScripts: ['push-sw.js'],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.includes('/cards/'),

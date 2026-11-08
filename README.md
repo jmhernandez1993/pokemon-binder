@@ -34,6 +34,20 @@ The cart button in the header, for the binder on screen. Enter an amount and it 
 
 Each cart shows what's left over and the next card it can't afford. "Mark all as bought" flips the cart to owned in one write (paid amounts stay blank) and offers Undo.
 
+## Price drops
+
+The bell in the header lists recent drops on cards you still need, across all binders. A drop is a card that cost **$15 or more** a week earlier and is now **15% or more** cheaper. A red dot means there are new ones. Tapping a row opens the card in its binder, where the card sheet also shows the drop.
+
+**Notifications**: in the bell's sheet, "Notify me on this device" turns on push notifications for that phone or browser. After each Monday refresh that finds new drops, you get one notification (one card: "Lugia dropped 18%", which opens the card; several: a summary that opens the list). On iPhone this needs iOS 16.4+ and the app opened from the Home Screen (Share → Add to Home Screen); in a Safari tab, the sheet explains this instead of showing the switch.
+
+How it works:
+
+- `scripts/price-alerts.mjs` (`npm run alerts`) runs right after the price refresh in the same workflow. It compares each card's new price with the latest `price_history` price at least 6 days older, records new drops in `price_drops` (once per card per week), and sends Web Push notifications to the devices in `push_subscriptions`. Each notification only covers that account's empty pockets, read from `ownership` (read-only). `--dry-run` reports what it would do without writing or sending.
+- The thresholds are `MIN_PRICE` / `MIN_DROP` at the top of the script; the app's wording is in `src/components/PriceDrops.tsx`.
+- Keys: a VAPID key pair. The public half is the repo variable `VAPID_PUBLIC_KEY` (built into the site); the private half is the secret `VAPID_PRIVATE_KEY`, used only by the alerts step. If you replace them, every device has to turn alerts on again.
+- **Test notification**: Actions → Refresh prices → Run workflow, and tick "Also send a test notification".
+- The service worker's push handling is `public/push-sw.js`, pulled into the generated worker via `workbox.importScripts`.
+
 ## Hosting
 
 GitHub Pages, deployed by `.github/workflows/deploy.yml` on every push to `main`.
@@ -42,7 +56,7 @@ GitHub Pages, deployed by `.github/workflows/deploy.yml` on every push to `main`
 
 Project **PokeBinder** (us-west-2). The GitHub repo secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` are set. The site gets the URL and anon key at build time; only the Actions jobs use the service key.
 
-- Tables: `supabase/schema.sql` (safe to re-run). Databases created before set binders need `supabase/migrations/2026-11-07-binders.sql` once (per-binder ownership; `cards.dex` optional).
+- Tables: `supabase/schema.sql` (safe to re-run). Older databases need the migrations in `supabase/migrations/` once each, in date order: `2026-11-07-binders.sql` (per-binder ownership; `cards.dex` optional) and `2026-11-08-price-alerts.sql` (`price_drops`, `push_subscriptions`).
 - Catalog: loaded by the "Seed Supabase catalog" workflow (insert-only). Re-run it after adding cards. It also checks that the per-binder migration is in place, without writing anything to `ownership`.
 - Sign-in: email + password. The free tier can't customise email templates, so emailed codes aren't possible, and magic links open in Safari instead of the home-screen app. Email confirmation is off. New sign-ups are turned off once the owner's account exists.
 - First sign-in copies Gen 1 owned cards into Supabase, using the device's "This device only" records if it has any, otherwise the catalog export. That step is insert-only, so it never overwrites anything already there.
@@ -59,8 +73,9 @@ GitHub pauses scheduled workflows after 60 days with no commits. If that happens
 
 | Data | Table | Written by |
 |---|---|---|
-| Catalog, prices | `cards`, `price_history` | `npm run seed`, the price-refresh job (service key) |
+| Catalog, prices, price drops | `cards`, `price_history`, `price_drops` | `npm run seed`, the price-refresh and alerts jobs (service key) |
 | Owned, paid (per binder), Gen 1 binder pick | `ownership`, `binder_picks` | the app only, as you (row-level security) |
+| Devices with price alerts on | `push_subscriptions` | the app only, as you; the alerts job reads them and removes expired ones |
 
 A price refresh can't overwrite your owned or paid fields, because they're in tables it never writes to.
 
@@ -70,3 +85,4 @@ A price refresh can't overwrite your owned or paid fields, because they're in ta
 - `npm run icons`: regenerates app icons.
 - `npm run seed`: seeds `cards` in Supabase (same as the "Seed Supabase catalog" workflow).
 - `npm run prices`: price refresh (see above).
+- `npm run alerts`: price-drop alerts (see Price drops).

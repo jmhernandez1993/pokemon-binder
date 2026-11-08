@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { buildSlots, collectionById, collections, computeStats, pageOfSeq, withPrices, type CollectionId, type Slot } from './catalog'
+import { buildSlots, collectionById, collections, computeStats, pageOfSeq, withPrices, type CollectionId, type PriceDrop, type Slot } from './catalog'
 import { localBackend, supabase, supabaseBackend, type Backend } from './store'
 import { useCollection } from './useCollection'
+import { resyncPush } from './push'
 import { ProgressHeader } from './components/ProgressHeader'
 import { Binder } from './components/Binder'
 import { Pager } from './components/Pager'
@@ -10,6 +11,7 @@ import { DetailSheet } from './components/DetailSheet'
 import { JumpTo } from './components/JumpTo'
 import { Planner } from './components/Planner'
 import { CollectionMenu, type CollectionView } from './components/CollectionMenu'
+import { PriceDrops, type DropItem } from './components/PriceDrops'
 import { SignIn } from './components/SignIn'
 
 export default function App() {
@@ -48,14 +50,51 @@ function writeStored(key: string, value: string) {
 }
 
 const COLLECTION_KEY = 'gen1-binder:collection'
+/** Date of the newest price drop already looked at, so the bell only shows a dot for new ones. */
+const DROPS_SEEN_KEY = 'gen1-binder:drops-seen'
 // The Gen 1 key predates other binders; keep it so the saved page survives the update.
 const pageKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:page' : `gen1-binder:page:${col}`)
 
+/** Where a notification (or the drops list) points: a card in a binder, or the list of drops. */
+interface Link {
+  col?: CollectionId
+  card?: string
+  drops?: boolean
+}
+
+/** "?col=30c&card=30C-CC7" or "?drops=1", as sent by scripts/price-alerts.mjs. */
+function parseLink(search: string): Link | null {
+  const q = new URLSearchParams(search)
+  const link: Link = { col: collectionById(q.get('col') ?? '')?.id, card: q.get('card') ?? undefined, drops: q.has('drops') }
+  return link.card || link.drops ? link : null
+}
+
 function BinderApp({ backend }: { backend: Backend }) {
   const data = useCollection(backend)
-  const [colId, setColId] = useState<CollectionId>(() => collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
+  const [link, setLink] = useState<Link | null>(() => parseLink(location.search))
+  const [colId, setColId] = useState<CollectionId>(() => link?.col ?? collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
+  const [dropsSeen, setDropsSeen] = useState(() => readStored(DROPS_SEEN_KEY) ?? '')
 
   useEffect(() => writeStored(COLLECTION_KEY, colId), [colId])
+
+  const follow = (l: Link) => {
+    if (l.col) setColId(l.col)
+    setLink(l)
+  }
+
+  useEffect(() => {
+    // The app was opened from a notification: the link is handled once, so tidy the address.
+    if (location.search) history.replaceState(null, '', location.pathname + location.hash)
+    if (backend.kind === 'supabase') void resyncPush()
+    // A notification tapped while the app is already open arrives as a message from the service worker.
+    const sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null
+    const onMessage = (e: MessageEvent<{ type?: string; url?: string }>) => {
+      const l = e.data?.type === 'open-link' && e.data.url ? parseLink(new URL(e.data.url).search) : null
+      if (l) follow(l)
+    }
+    sw?.addEventListener('message', onMessage)
+    return () => sw?.removeEventListener('message', onMessage)
+  }, [backend])
 
   // Every binder's slots and totals: the switcher shows each one's progress.
   const views = useMemo<CollectionView[]>(
@@ -68,8 +107,53 @@ function BinderApp({ backend }: { backend: Backend }) {
     [data.prices, data.owns],
   )
 
+  // Recent drops on cards still missing somewhere: newest first, then the biggest saving. A card that
+  // fills an empty pocket in two binders (e.g. a Classic Collection Magikarp) is listed once, for both.
+  const drops = useMemo(() => {
+    const byCard = new Map<string, PriceDrop>()
+    for (const d of data.drops) if (!byCard.has(d.card_id)) byCard.set(d.card_id, d) // newest first
+    const items: DropItem[] = []
+    for (const drop of byCard.values()) {
+      const item: DropItem = { drop, card: null!, cols: [] }
+      for (const { col, slots } of views) {
+        const slot = slots.find((s) => s.state === 'missing' && s.options.some((c) => c.id === drop.card_id && c.pickable))
+        if (!slot) continue
+        // The binder on screen first: tapping the row opens the card there.
+        if (col.id === colId) item.cols.unshift(col)
+        else item.cols.push(col)
+        if (!item.card || col.id === colId) item.card = slot.options.find((c) => c.id === drop.card_id)!
+      }
+      if (item.cols.length) items.push(item)
+    }
+    const saving = (d: PriceDrop) => d.from_usd - d.to_usd
+    items.sort((a, b) => b.drop.drop_date.localeCompare(a.drop.drop_date) || saving(b.drop) - saving(a.drop))
+    return { byCard, items, unseen: items.filter((it) => it.drop.drop_date > dropsSeen).length }
+  }, [data.drops, views, colId, dropsSeen])
+
+  const markDropsSeen = () => {
+    const newest = drops.items[0]?.drop.drop_date
+    if (newest && newest > dropsSeen) {
+      setDropsSeen(newest)
+      writeStored(DROPS_SEEN_KEY, newest)
+    }
+  }
+
   // Remount per binder so page, open sheets and modes start fresh for each.
-  return <BinderView key={colId} views={views} colId={colId} onSwitch={setColId} backend={backend} data={data} />
+  return (
+    <BinderView
+      key={colId}
+      views={views}
+      colId={colId}
+      onSwitch={setColId}
+      backend={backend}
+      data={data}
+      drops={drops}
+      onDropsSeen={markDropsSeen}
+      link={link}
+      onFollow={follow}
+      onLinkDone={() => setLink(null)}
+    />
+  )
 }
 
 interface ViewProps {
@@ -78,9 +162,15 @@ interface ViewProps {
   onSwitch: (id: CollectionId) => void
   backend: Backend
   data: ReturnType<typeof useCollection>
+  drops: { byCard: Map<string, PriceDrop>; items: DropItem[]; unseen: number }
+  onDropsSeen: () => void
+  /** A pending link for this binder (or for no binder in particular) to open. */
+  link: Link | null
+  onFollow: (link: Link) => void
+  onLinkDone: () => void
 }
 
-function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
+function BinderView({ views, colId, onSwitch, backend, data, drops, onDropsSeen, link, onFollow, onLinkDone }: ViewProps) {
   const { owns, status, error, dismissError } = data
   const { col, slots, stats } = views.find((v) => v.col.id === colId)!
   const own = owns[colId]
@@ -94,6 +184,7 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
   const [jumpOpen, setJumpOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [dropsOpen, setDropsOpen] = useState(false)
   const [marking, setMarking] = useState(false)
   const [flashSeq, setFlashSeq] = useState<number | null>(null)
 
@@ -108,7 +199,7 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
   // Arrow keys page through the binder on the Mac.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (openSeq != null || jumpOpen || planOpen || menuOpen || (e.target as HTMLElement).closest('input, textarea')) return
+      if (openSeq != null || jumpOpen || planOpen || menuOpen || dropsOpen || (e.target as HTMLElement).closest('input, textarea')) return
       if (e.key === 'ArrowRight') goTo(page + 1)
       if (e.key === 'ArrowLeft') goTo(page - 1)
       if (e.key === 'Escape' && marking) setMarking(false)
@@ -126,6 +217,26 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
     setFlashSeq(seq)
     window.setTimeout(() => setFlashSeq((s) => (s === seq ? null : s)), 1800)
   }
+
+  useEffect(() => {
+    if (dropsOpen) onDropsSeen()
+  }, [dropsOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Open what a notification (or the drops list) points at, once this binder is showing.
+  useEffect(() => {
+    if (!link || (link.col && link.col !== colId)) return
+    setPlanOpen(false)
+    setJumpOpen(false)
+    setMenuOpen(false)
+    setMarking(false)
+    const slot = link.card ? slots.find((s) => s.options.some((c) => c.id === link.card)) : undefined
+    if (slot) {
+      jumpTo(slot.entry.seq)
+      setOpenSeq(slot.entry.seq)
+    }
+    setDropsOpen(!!link.drops)
+    onLinkDone()
+  }, [link]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Quick-mark mode: a one-card pocket toggles; a pocket with a choice of cards opens its sheet. */
   const quickMark = (slot: Slot) => {
@@ -145,10 +256,12 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
         status={status}
         localOnly={backend.kind === 'local'}
         marking={marking}
+        drops={backend.kind === 'supabase' ? { count: drops.unseen, unseen: drops.unseen > 0 } : null}
         onSwitch={() => setMenuOpen(true)}
         onMark={() => setMarking((m) => !m)}
         onPlan={() => setPlanOpen(true)}
         onSearch={() => setJumpOpen(true)}
+        onDrops={() => setDropsOpen(true)}
       />
       {error && (
         <div className="toast" role="alert">
@@ -183,6 +296,7 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
         slot={openSeq == null ? null : slots[openSeq - 1]}
         own={own}
         elsewhere={elsewhere}
+        drops={drops.byCard}
         onClose={() => setOpenSeq(null)}
         onOwned={(id, v) => data.setOwned(colId, id, v)}
         onPaid={(id, v) => data.setPaid(colId, id, v)}
@@ -190,6 +304,7 @@ function BinderView({ views, colId, onSwitch, backend, data }: ViewProps) {
       />
       <JumpTo open={jumpOpen} collection={col} slots={slots} onClose={() => setJumpOpen(false)} onPick={jumpTo} />
       <Planner open={planOpen} collection={col} slots={slots} onClose={() => setPlanOpen(false)} onSetOwned={(ids, v) => data.setOwnedMany(colId, ids, v)} />
+      <PriceDrops open={dropsOpen} items={drops.items} onClose={() => setDropsOpen(false)} onPick={(it) => onFollow({ col: it.cols[0].id, card: it.card.id })} />
       <CollectionMenu open={menuOpen} views={views} current={colId} onClose={() => setMenuOpen(false)} onPick={onSwitch} />
     </div>
   )

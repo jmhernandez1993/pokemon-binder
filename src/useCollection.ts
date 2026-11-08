@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { collections, seedOwnership, type CollectionId, type Ownership, type Prices } from './catalog'
+import { collections, seedOwnership, type CollectionId, type Ownership, type PriceDrop, type Prices } from './catalog'
 import { readCache, writeCache, type Backend, type Owns } from './store'
 
 export type SyncStatus = 'loading' | 'synced' | 'saving' | 'offline' | 'error'
@@ -11,6 +11,7 @@ export function useCollection(backend: Backend) {
   const cached = backend.kind === 'supabase' ? readCache() : null
   const [owns, setOwns] = useState<Owns>(cached?.owns ?? seedOwns())
   const [prices, setPrices] = useState<Prices | null>(cached?.prices ?? null)
+  const [drops, setDrops] = useState<PriceDrop[]>(cached?.drops ?? [])
   const [status, setStatus] = useState<SyncStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(0)
@@ -21,6 +22,7 @@ export function useCollection(backend: Backend) {
       const data = await backend.load()
       setOwns(data.owns)
       setPrices(data.prices)
+      setDrops(data.drops)
       setStatus('synced')
       setError(null)
     } catch (e) {
@@ -48,8 +50,8 @@ export function useCollection(backend: Backend) {
   }, [owns])
 
   useEffect(() => {
-    if (backend.kind === 'supabase' && status === 'synced') writeCache({ owns, prices })
-  }, [backend, owns, prices, status])
+    if (backend.kind === 'supabase' && status === 'synced') writeCache({ owns, prices, drops })
+  }, [backend, owns, prices, drops, status])
 
   /** Apply locally first, then persist; roll back if the save fails. Resolves to whether it saved. */
   const mutate = useCallback(
@@ -120,5 +122,5 @@ export function useCollection(backend: Backend) {
       () => backend.setPick(col, seq, id),
     )
 
-  return { owns, prices, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
+  return { owns, prices, drops, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
 }

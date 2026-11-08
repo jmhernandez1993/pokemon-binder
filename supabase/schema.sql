@@ -2,8 +2,8 @@
 -- An existing database from before set binders needs supabase/migrations/2026-11-07-binders.sql instead.
 --
 -- Two kinds of data live in separate tables on purpose:
---   * cards, price_history : catalog + prices. Written only by scripts (service role key).
---   * ownership, binder_picks : YOUR records. Written only by the app, as you.
+--   * cards, price_history, price_drops : catalog + prices. Written only by scripts (service role key).
+--   * ownership, binder_picks, push_subscriptions : YOUR records. Written only by the app, as you.
 -- A price refresh or catalog re-seed has no write access path to ownership/paid fields.
 
 create table if not exists public.cards (
@@ -32,6 +32,16 @@ create table if not exists public.price_history (
   primary key (card_id, price_date)
 );
 
+-- Weekly price drops on cards of $15+ (scripts/price-alerts.mjs), shown in the app and sent as alerts.
+create table if not exists public.price_drops (
+  card_id    text not null references public.cards (id) on delete cascade,
+  drop_date  date not null,           -- the refresh that saw the lower price
+  from_date  date not null,           -- the price a week earlier it's compared with
+  from_usd   numeric(10, 2) not null,
+  to_usd     numeric(10, 2) not null,
+  primary key (card_id, drop_date)
+);
+
 -- One row per binder per card: each binder tracks its own copy ('gen1', '30c', ...).
 create table if not exists public.ownership (
   user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
@@ -51,11 +61,23 @@ create table if not exists public.binder_picks (
   primary key (user_id, dex)
 );
 
+-- Devices that turned price alerts on (Web Push). Only the alerts script reads these, with the service key.
+create table if not exists public.push_subscriptions (
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  endpoint    text not null,
+  p256dh      text not null,
+  auth        text not null,
+  created_at  timestamptz not null default now(),
+  primary key (user_id, endpoint)
+);
+
 -- Row level security: catalog is read-only to the app; your records are visible only to you.
 alter table public.cards          enable row level security;
 alter table public.price_history  enable row level security;
 alter table public.ownership      enable row level security;
 alter table public.binder_picks   enable row level security;
+alter table public.price_drops    enable row level security;
+alter table public.push_subscriptions enable row level security;
 
 drop policy if exists "cards readable" on public.cards;
 create policy "cards readable" on public.cards for select to authenticated using (true);
@@ -63,12 +85,19 @@ create policy "cards readable" on public.cards for select to authenticated using
 drop policy if exists "history readable" on public.price_history;
 create policy "history readable" on public.price_history for select to authenticated using (true);
 
+drop policy if exists "drops readable" on public.price_drops;
+create policy "drops readable" on public.price_drops for select to authenticated using (true);
+
 drop policy if exists "own rows" on public.ownership;
 create policy "own rows" on public.ownership for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 drop policy if exists "own picks" on public.binder_picks;
 create policy "own picks" on public.binder_picks for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+drop policy if exists "own devices" on public.push_subscriptions;
+create policy "own devices" on public.push_subscriptions for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 create or replace function public.touch_updated_at() returns trigger language plpgsql as $$

@@ -123,7 +123,7 @@ button {
 .header-top {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .header h1 {
@@ -215,6 +215,19 @@ button {
 .icon-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+.icon-btn.has-dot {
+  position: relative;
+}
+.icon-btn .dot {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--bg);
 }
 
 .progress {
@@ -893,6 +906,78 @@ dialog::backdrop {
 .menu .bar {
   height: 4px;
   margin: 2px 10px 10px;
+}
+
+/* ---------- Price drops ---------- */
+
+.drops-rule {
+  margin: 6px 0 0;
+}
+.alert-box {
+  display: grid;
+  gap: 6px;
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.alert-box p {
+  margin: 0;
+}
+.error-text {
+  color: var(--danger);
+}
+.drops-empty {
+  margin: 16px 0 4px;
+}
+.drop-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.drop-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+.drop-list button:hover,
+.drop-list button:focus-visible {
+  background: var(--surface-2);
+}
+.drop-list img {
+  width: 44px;
+  aspect-ratio: 63 / 88;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--pocket);
+  flex: none;
+}
+.drop-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.drop-name {
+  font-weight: 600;
+}
+.drop-name .tag {
+  margin-left: 2px;
+}
+.drop-price {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
 }
 
 /* ---------- Budget planner ---------- */

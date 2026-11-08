@@ -1,8 +1,15 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
-import { collectionById, collections, emptyOwnership, seedOwnership, type CollectionId, type Ownership, type Prices } from './catalog'
+import { collectionById, collections, emptyOwnership, seedOwnership, type CollectionId, type Ownership, type PriceDrop, type Prices } from './catalog'
 
 /** The user's records for every binder, keyed by collection. Each binder tracks its own copies. */
 export type Owns = Record<CollectionId, Ownership>
+
+export interface Loaded {
+  owns: Owns
+  prices: Prices | null
+  /** Recent price drops (last four weeks), newest first. Empty without Supabase. */
+  drops: PriceDrop[]
+}
 
 /**
  * Where the user's records live. Two implementations:
@@ -12,7 +19,7 @@ export type Owns = Record<CollectionId, Ownership>
  */
 export interface Backend {
   kind: 'supabase' | 'local'
-  load(): Promise<{ owns: Owns; prices: Prices | null }>
+  load(): Promise<Loaded>
   setOwned(col: CollectionId, cardId: string, owned: boolean): Promise<void>
   setOwnedMany(col: CollectionId, cardIds: string[], owned: boolean): Promise<void>
   setPaid(col: CollectionId, cardId: string, paid: number | null): Promise<void>
@@ -46,11 +53,13 @@ function writeJSON(key: string, value: unknown) {
 const allOwns = (make: (id: CollectionId) => Ownership) => Object.fromEntries(collections.map((c) => [c.id, make(c.id)])) as Owns
 
 /** Last successful load, so the binder paints instantly before the network answers. */
-export function readCache(): { owns: Owns; prices: Prices | null } | null {
-  const c = readJSON<{ owns: Partial<Owns>; prices: Prices | null }>(CACHE_KEY)
-  return c && { owns: allOwns((id) => c.owns[id] ?? emptyOwnership()), prices: c.prices }
+export function readCache(): Loaded | null {
+  const c = readJSON<{ owns: Partial<Owns>; prices: Prices | null; drops?: PriceDrop[] }>(CACHE_KEY)
+  return c && { owns: allOwns((id) => c.owns[id] ?? emptyOwnership()), prices: c.prices, drops: c.drops ?? [] }
 }
-export const writeCache = (v: { owns: Owns; prices: Prices | null }) => writeJSON(CACHE_KEY, v)
+export const writeCache = (v: Loaded) => writeJSON(CACHE_KEY, v)
+
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
 
 export function localBackend(): Backend {
   const get = (col: CollectionId) => readJSON<Ownership>(localKey(col)) ?? seedOwnership(collectionById(col)!)
@@ -64,7 +73,7 @@ export function localBackend(): Backend {
     async load() {
       const owns = allOwns(get)
       for (const c of collections) writeJSON(localKey(c.id), owns[c.id])
-      return { owns, prices: null }
+      return { owns, prices: null, drops: [] }
     },
     async setOwned(col, id, owned) {
       update(col, (o) => {
@@ -106,10 +115,11 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
   return {
     kind: 'supabase',
     async load() {
-      const [ownRes, picksRes, cardsRes] = await Promise.all([
+      const [ownRes, picksRes, cardsRes, dropsRes] = await Promise.all([
         db.from('ownership').select(ownCols),
         db.from('binder_picks').select('dex, card_id'),
         db.from('cards').select('id, price_usd, price_date'),
+        db.from('price_drops').select('card_id, drop_date, from_usd, to_usd').gte('drop_date', daysAgo(28)).order('drop_date', { ascending: false }),
       ])
       check(ownRes)
       check(picksRes)
@@ -149,7 +159,9 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
         prices = {}
         for (const r of cardsRes.data) prices[r.id] = { price_usd: r.price_usd == null ? null : Number(r.price_usd), price_date: r.price_date }
       }
-      return { owns, prices }
+      // Drops are extra: a database without the price-alerts migration just has none.
+      const drops = (dropsRes.data ?? []).map((r) => ({ ...r, from_usd: Number(r.from_usd), to_usd: Number(r.to_usd) }))
+      return { owns, prices, drops }
     },
     // Each write names only the column it changes, so an upsert never clobbers the other field.
     async setOwned(collection, card_id, owned) {

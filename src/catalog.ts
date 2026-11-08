@@ -54,6 +54,15 @@ export interface Ownership {
 
 export type Prices = Record<string, { price_usd: number | null; price_date: string | null }>
 
+/** A week-over-week price drop found by the weekly job (scripts/price-alerts.mjs). */
+export interface PriceDrop {
+  card_id: string
+  /** The refresh that saw the lower price. */
+  drop_date: string
+  from_usd: number
+  to_usd: number
+}
+
 export const POCKETS_PER_PAGE = 9
 
 const pad3 = (n: number | string) => String(n).padStart(3, '0')

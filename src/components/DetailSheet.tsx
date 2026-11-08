@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { buyUrl, imageUrl, usd, type Card, type Collection, type Ownership, type Slot } from '../catalog'
+import { buyUrl, imageUrl, usd, type Card, type Collection, type Ownership, type PriceDrop, type Slot } from '../catalog'
 
 interface Props {
   collection: Collection
@@ -7,13 +7,15 @@ interface Props {
   own: Ownership
   /** Names of other binders that hold their own copy of a card. */
   elsewhere: (cardId: string) => string[]
+  /** Latest recent price drop per card id. */
+  drops: Map<string, PriceDrop>
   onClose: () => void
   onOwned: (id: string, owned: boolean) => void
   onPaid: (id: string, paid: number | null) => void
   onPick: (seq: number, id: string | null) => void
 }
 
-export function DetailSheet({ collection, slot, own, elsewhere, onClose, onOwned, onPaid, onPick }: Props) {
+export function DetailSheet({ collection, slot, own, elsewhere, drops, onClose, onOwned, onPaid, onPick }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
 
@@ -76,6 +78,7 @@ export function DetailSheet({ collection, slot, own, elsewhere, onClose, onOwned
                   isBinderCard={slot.state === 'collected' && slot.shown?.id === c.id}
                   showPick={multiOwned && !!own.owned[c.id]}
                   elsewhere={elsewhere(c.id)}
+                  drop={drops.get(c.id) ?? null}
                   isPreview={preview?.id === c.id}
                   onPreview={() => setPreviewId(c.id)}
                   onOwned={(v) => onOwned(c.id, v)}
@@ -99,6 +102,7 @@ interface RowProps {
   isBinderCard: boolean
   showPick: boolean
   elsewhere: string[]
+  drop: PriceDrop | null
   isPreview: boolean
   onPreview: () => void
   onOwned: (owned: boolean) => void
@@ -106,7 +110,7 @@ interface RowProps {
   onPick: () => void
 }
 
-function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, elsewhere, isPreview, onPreview, onOwned, onPaid, onPick }: RowProps) {
+function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, elsewhere, drop, isPreview, onPreview, onOwned, onPaid, onPick }: RowProps) {
   const buy = buyUrl(c)
   const notPickable = !c.pickable ? (c.language === 'JP' ? 'Japanese, never suggested' : `${c.tier}, never suggested`) : null
 
@@ -119,6 +123,11 @@ function OptionRow({ card: c, owned, paid, isCheapest, isBinderCard, showPick, e
             {c.card}
             {isCheapest && <span className="tag tag-accent">Cheapest</span>}
             {isBinderCard && <span className="tag tag-good">In binder</span>}
+            {drop && (
+              <span className="tag tag-good" title={`Was ${usd(drop.from_usd)} the week before ${fmtDate(drop.drop_date)}`}>
+                ↓{Math.round((1 - drop.to_usd / drop.from_usd) * 100)}% {fmtDate(drop.drop_date, false)}
+              </span>
+            )}
           </div>
           <div className="muted small">
             <span className="tag">{c.tier}</span>
@@ -183,4 +192,5 @@ function PaidField({ value, onCommit }: { value: number | null; onCommit: (v: nu
   )
 }
 
-const fmtDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+const fmtDate = (iso: string, year = true) =>
+  new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year && { year: 'numeric' }) })

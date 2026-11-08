@@ -7,10 +7,13 @@ interface Props {
   status: SyncStatus
   localOnly: boolean
   marking: boolean
+  /** Price drops on cards still needed; null hides the button (no synced prices on this device). */
+  drops: { count: number; unseen: boolean } | null
   onSwitch: () => void
   onMark: () => void
   onPlan: () => void
   onSearch: () => void
+  onDrops: () => void
 }
 
 const statusText: Record<SyncStatus, string> = {
@@ -21,7 +24,7 @@ const statusText: Record<SyncStatus, string> = {
   error: 'Sync error',
 }
 
-export function ProgressHeader({ collection, stats, status, localOnly, marking, onSwitch, onMark, onPlan, onSearch }: Props) {
+export function ProgressHeader({ collection, stats, status, localOnly, marking, drops, onSwitch, onMark, onPlan, onSearch, onDrops }: Props) {
   const pct = stats.slotsWithCard ? stats.collected / stats.slotsWithCard : 0
   const pctAll = stats.collected / stats.slotsTotal
   const complete = stats.ownedValue + stats.costToComplete
@@ -63,6 +66,25 @@ export function ProgressHeader({ collection, stats, status, localOnly, marking, 
             <circle cx="17.5" cy="20" r="1.5" fill="currentColor" />
           </svg>
         </button>
+        {drops && (
+          <button
+            className="icon-btn has-dot"
+            onClick={onDrops}
+            aria-label={drops.unseen ? `Price drops, ${drops.count} new` : 'Price drops'}
+          >
+            <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+              <path
+                d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            {drops.unseen && <span className="dot" aria-hidden="true" />}
+          </button>
+        )}
         <button className="icon-btn" onClick={onSearch} aria-label={isSet ? 'Jump to a card' : 'Jump to a Pokémon'}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
             <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2" />

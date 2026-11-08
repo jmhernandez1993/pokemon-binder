@@ -2,10 +2,16 @@ name: Refresh prices
 
 # Weekly TCGplayer market prices via Limitless. Updates cards.price_usd / price_date and
 # price_history only; owned and paid records live in tables this job never touches.
+# Then sends price-drop alerts (scripts/price-alerts.mjs), which only reads ownership.
 on:
   schedule:
     - cron: '17 13 * * 1' # Mondays 13:17 UTC
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: Also send a test notification to every device with price alerts on
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,9 +31,17 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      # Drops of 15%+ on cards of $15+, sent to the phones that turned alerts on in the app.
+      - run: npm run alerts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          TEST_ALERT: ${{ inputs.test_alert }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: prices
-          path: scripts/output/prices-*.json
+          path: scripts/output/*.json
           retention-days: 90

@@ -11,7 +11,8 @@
     "images": "node scripts/fetch-images.mjs",
     "icons": "node scripts/make-icons.mjs",
     "seed": "node scripts/seed-cards.mjs",
-    "prices": "node scripts/refresh-prices.mjs"
+    "prices": "node scripts/refresh-prices.mjs",
+    "alerts": "node scripts/price-alerts.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",
@@ -27,6 +28,7 @@
     "sharp": "^0.35.5",
     "typescript": "~6.0.3",
     "vite": "^8.3.4",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "web-push": "^4.0.0"
   }
 }
