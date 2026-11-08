@@ -2,7 +2,8 @@
 //
 //  1. Finds cards whose price fell MIN_DROP or more in a week, from MIN_PRICE or more (price_history).
 //  2. Records each in price_drops, at most once a week per card. The app lists these.
-//  3. Sends every device with alerts on one notification about the new drops on cards its user still needs.
+//  3. Sends every device with alerts on a single notification when there are new drops on cards its user
+//     still needs, however many there are (a market-wide dip can move dozens at once). It opens the list.
 //
 // Reads ownership only to know which cards each user still needs; it never writes ownership.
 //
@@ -30,8 +31,6 @@ const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400
 const cents = (usd) => Math.round(Number(usd) * 100)
 const usd = (n) => `$${Number(n).toFixed(2)}`
 const pct = (d) => Math.round((1 - d.to_usd / d.from_usd) * 100)
-// Notifications are short: "Magikarp (Classic Collection reprint of PAL 203)" → "Magikarp" (the set name says it).
-const shortName = (c) => c.card.replace(/\s*\((?:Classic Collection )?reprint of [^)]*\)$/, '')
 
 /** Cards priced on `date` that are MIN_DROP or more below their price a week earlier, from MIN_PRICE up. */
 export function findDrops(history, date) {
@@ -57,37 +56,32 @@ export function findDrops(history, date) {
 }
 
 /**
- * Cards a user still needs, each with the binder it's needed in: every buyable card of every pocket they
- * haven't filled, as the app's binder shows it. `owned` holds "collection|card_id" keys.
+ * Cards a user still needs: every buyable card of every pocket they haven't filled, in any binder, as the
+ * app's binders show them. `owned` holds "collection|card_id" keys.
  */
 export function neededCards(binders, cards, owned) {
-  const need = new Map()
+  const need = new Set()
   for (const b of binders) {
     for (const pocket of b.pockets) {
       if (pocket.some((id) => owned.has(`${b.id}|${id}`))) continue
-      for (const id of pocket) if (cards.get(id)?.pickable && !need.has(id)) need.set(id, b.id)
+      for (const id of pocket) if (cards.get(id)?.pickable) need.add(id)
     }
   }
   return need
 }
 
-/** One notification for a user's new drops. Tapping it opens the card, or the list when there are several. */
-export function message(drops, cards) {
-  const sorted = [...drops].sort((a, b) => b.from_usd - b.to_usd - (a.from_usd - a.to_usd))
-  const tag = `price-drops-${sorted[0].drop_date}`
-  if (sorted.length === 1) {
-    const d = sorted[0]
-    const c = cards.get(d.card_id)
-    return {
-      title: `${shortName(c)} dropped ${pct(d)}%`,
-      body: `${usd(d.from_usd)} → ${usd(d.to_usd)} · ${c.set_name} ${c.number}. Still on your list.`,
-      url: `?col=${d.col}&card=${encodeURIComponent(d.card_id)}`,
-      tag,
-    }
+/**
+ * The one notification a user gets for a run, however many cards dropped: it never names cards, and tapping
+ * it opens the list in the app. A fixed tag means a newer one replaces an unread older one instead of stacking.
+ */
+export function message(drops) {
+  const n = drops.length
+  return {
+    title: n === 1 ? 'A card you need dropped in price' : 'Cards you need dropped in price',
+    body: `${n === 1 ? '1 card is' : `${n} cards are`} ${MIN_DROP * 100}% or more cheaper than a week ago. Tap to see ${n === 1 ? 'it' : 'them'}.`,
+    url: '?drops=1',
+    tag: 'price-drops',
   }
-  const top = sorted.slice(0, 3).map((d) => `${shortName(cards.get(d.card_id))} −${pct(d)}% (${usd(d.to_usd)})`)
-  const more = sorted.length > 3 ? `, and ${sorted.length - 3} more` : ''
-  return { title: `${sorted.length} cards you need dropped in price`, body: `${top.join(', ')}${more}`, url: '?drops=1', tag }
 }
 
 export const TEST_MESSAGE = {
@@ -176,8 +170,8 @@ async function main() {
     const payloads = test ? [TEST_MESSAGE] : []
     if (fresh.length) {
       const need = neededCards(binders, cards, ownedBy.get(user) ?? new Set())
-      const mine = fresh.filter((d) => need.has(d.card_id)).map((d) => ({ ...d, col: need.get(d.card_id) }))
-      if (mine.length) payloads.push(message(mine, cards))
+      const mine = fresh.filter((d) => need.has(d.card_id))
+      if (mine.length) payloads.push(message(mine))
     }
     for (const payload of payloads) {
       if (dryRun) console.log(`  Would send: ${payload.title} — ${payload.body}`)

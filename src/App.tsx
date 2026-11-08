@@ -55,24 +55,20 @@ const DROPS_SEEN_KEY = 'gen1-binder:drops-seen'
 // The Gen 1 key predates other binders; keep it so the saved page survives the update.
 const pageKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:page' : `gen1-binder:page:${col}`)
 
-/** Where a notification (or the drops list) points: a card in a binder, or the list of drops. */
+/** Something to open: a card in a binder (from the drops list), or the drops list (from a notification). */
 interface Link {
   col?: CollectionId
   card?: string
   drops?: boolean
 }
 
-/** "?col=30c&card=30C-CC7" or "?drops=1", as sent by scripts/price-alerts.mjs. */
-function parseLink(search: string): Link | null {
-  const q = new URLSearchParams(search)
-  const link: Link = { col: collectionById(q.get('col') ?? '')?.id, card: q.get('card') ?? undefined, drops: q.has('drops') }
-  return link.card || link.drops ? link : null
-}
+/** A price-alert notification opens the app at "?drops=1" (scripts/price-alerts.mjs). */
+const parseLink = (search: string): Link | null => (new URLSearchParams(search).has('drops') ? { drops: true } : null)
 
 function BinderApp({ backend }: { backend: Backend }) {
   const data = useCollection(backend)
   const [link, setLink] = useState<Link | null>(() => parseLink(location.search))
-  const [colId, setColId] = useState<CollectionId>(() => link?.col ?? collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
+  const [colId, setColId] = useState<CollectionId>(() => collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
   const [dropsSeen, setDropsSeen] = useState(() => readStored(DROPS_SEEN_KEY) ?? '')
 
   useEffect(() => writeStored(COLLECTION_KEY, colId), [colId])

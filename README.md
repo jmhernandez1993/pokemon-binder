@@ -38,7 +38,7 @@ Each cart shows what's left over and the next card it can't afford. "Mark all as
 
 The bell in the header lists recent drops on cards you still need, across all binders. A drop is a card that cost **$15 or more** a week earlier and is now **15% or more** cheaper. A red dot means there are new ones. Tapping a row opens the card in its binder, where the card sheet also shows the drop.
 
-**Notifications**: in the bell's sheet, "Notify me on this device" turns on push notifications for that phone or browser. After each Monday refresh that finds new drops, you get one notification (one card: "Lugia dropped 18%", which opens the card; several: a summary that opens the list). On iPhone this needs iOS 16.4+ and the app opened from the Home Screen (Share → Add to Home Screen); in a Safari tab, the sheet explains this instead of showing the switch.
+**Notifications**: in the bell's sheet, "Notify me on this device" turns on push notifications for that phone or browser. After each Monday refresh that finds new drops, you get a single notification ("Cards you need dropped in price"), however many cards moved, so a market-wide dip doesn't mean dozens of alerts. Tapping it opens the list. A newer one replaces an unread older one. On iPhone this needs iOS 16.4+ and the app opened from the Home Screen (Share → Add to Home Screen); in a Safari tab, the sheet explains this instead of showing the switch.
 
 How it works:
 
