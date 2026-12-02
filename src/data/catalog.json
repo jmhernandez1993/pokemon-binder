@@ -437,6 +437,7 @@
    "dex": 58,
    "name": "Growlithe",
    "option_ids": [
+    "DLR-106",
     "TWM-181"
    ]
   },
@@ -908,6 +909,7 @@
     "SVP-173",
     "SVP-174",
     "BRS-TG11",
+    "DLR-114",
     "TWM-188",
     "PRE-167"
    ]
@@ -3034,6 +3036,26 @@
    "pickable": true
   },
   {
+   "id": "DLR-106",
+   "dex": 58,
+   "pokemon": "Growlithe",
+   "card": "Growlithe",
+   "set_name": "Delta Reign",
+   "set_code": "DLR",
+   "number": "106",
+   "tier": "IR",
+   "language": "EN",
+   "price_usd": 15.62,
+   "price_source": "TCGplayer market via Limitless",
+   "price_date": "2026-12-01",
+   "tcgplayer_url": "https://www.tcgplayer.com/product/726559/pokemon-me06-delta-reign-growlithe-106-103",
+   "tcgplayer_product_id": 726559,
+   "limitless_url": "https://limitlesstcg.com/cards/en/DLR/106",
+   "owned": false,
+   "paid_usd": null,
+   "pickable": true
+  },
+  {
    "id": "LOR-TG08",
    "dex": 59,
    "pokemon": "Arcanine",
@@ -4290,6 +4312,26 @@
    "tcgplayer_url": "https://www.tcgplayer.com/product/610522/pokemon-sv-prismatic-evolutions-eevee-ex-167-131",
    "tcgplayer_product_id": 610522,
    "limitless_url": "https://limitlesstcg.com/cards/en/PRE/167",
+   "owned": false,
+   "paid_usd": null,
+   "pickable": true
+  },
+  {
+   "id": "DLR-114",
+   "dex": 133,
+   "pokemon": "Eevee",
+   "card": "Eevee",
+   "set_name": "Delta Reign",
+   "set_code": "DLR",
+   "number": "114",
+   "tier": "IR",
+   "language": "EN",
+   "price_usd": 22.64,
+   "price_source": "TCGplayer market via Limitless",
+   "price_date": "2026-12-01",
+   "tcgplayer_url": "https://www.tcgplayer.com/product/726565/pokemon-me06-delta-reign-eevee-114-103",
+   "tcgplayer_product_id": 726565,
+   "limitless_url": "https://limitlesstcg.com/cards/en/DLR/114",
    "owned": false,
    "paid_usd": null,
    "pickable": true
