@@ -40,10 +40,13 @@ The bell in the header lists recent drops on cards you still need, across all bi
 
 **Notifications**: in the bell's sheet, "Notify me on this device" turns on push notifications for that phone or browser. After each Monday refresh that finds new drops, you get a single notification ("Cards you need dropped in price"), however many cards moved, so a market-wide dip doesn't mean dozens of alerts. Tapping it opens the list. A newer one replaces an unread older one. On iPhone this needs iOS 16.4+ and the app opened from the Home Screen (Share → Add to Home Screen); in a Safari tab, the sheet explains this instead of showing the switch.
 
+**Refresh button**: the bell's sheet shows when prices were last updated, with a Refresh button that fetches current prices on the spot (about 15 seconds). It compares them with the last refresh, weekly or manual, using the same rule ($15+, 15%+), then tells you right there how many cards you need dropped. Those rows are marked New. It sends no notification, since you're looking at the result. Its drops are recorded like the weekly ones, so Monday's job won't notify you about them again. The Monday check is unchanged: it still compares with the week before, so slow slides that no single refresh catches still alert. A second press within 5 minutes reuses the last refresh instead of fetching again.
+
 How it works:
 
 - `scripts/price-alerts.mjs` (`npm run alerts`) runs right after the price refresh in the same workflow. It compares each card's new price with the latest `price_history` price at least 6 days older, records new drops in `price_drops` (once per card per week), and sends Web Push notifications to the devices in `push_subscriptions`. Each notification only covers that account's empty pockets, read from `ownership` (read-only). `--dry-run` reports what it would do without writing or sending.
-- The thresholds are `MIN_PRICE` / `MIN_DROP` at the top of the script; the app's wording is in `src/components/PriceDrops.tsx`.
+- The Refresh button calls the Supabase Edge Function `supabase/functions/refresh-prices`. It checks that the caller is signed in, then does what the weekly job does (same scrape, price fields only), compares against `cards.price_usd` (the last refresh's price), records drops in `price_drops` and logs the run in `price_refreshes`. `POST {"dry": true}` does everything except write. Deploy changes with `npm run deploy:function` (Management API; needs `SUPABASE_ACCESS_TOKEN` and `SUPABASE_URL`).
+- The scrape and the thresholds (`MIN_PRICE` / `MIN_DROP`) live in `supabase/functions/_shared/prices.mjs`, shared by the weekly scripts (Node) and the function (Deno). The app's wording is in `src/components/PriceDrops.tsx`.
 - Keys: a VAPID key pair. The public half is the repo variable `VAPID_PUBLIC_KEY` (built into the site); the private half is the secret `VAPID_PRIVATE_KEY`, used only by the alerts step. If you replace them, every device has to turn alerts on again.
 - **Test notification**: Actions → Refresh prices → Run workflow, and tick "Also send a test notification".
 - The service worker's push handling is `public/push-sw.js`, pulled into the generated worker via `workbox.importScripts`.
@@ -56,7 +59,7 @@ GitHub Pages, deployed by `.github/workflows/deploy.yml` on every push to `main`
 
 Project **PokeBinder** (us-west-2). The GitHub repo secrets `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` are set. The site gets the URL and anon key at build time; only the Actions jobs use the service key.
 
-- Tables: `supabase/schema.sql` (safe to re-run). Older databases need the migrations in `supabase/migrations/` once each, in date order: `2026-11-07-binders.sql` (per-binder ownership; `cards.dex` optional) and `2026-11-08-price-alerts.sql` (`price_drops`, `push_subscriptions`).
+- Tables: `supabase/schema.sql` (safe to re-run). Older databases need the migrations in `supabase/migrations/` once each, in date order: `2026-11-07-binders.sql` (per-binder ownership; `cards.dex` optional) and `2026-11-08-price-alerts.sql` (`price_drops`, `push_subscriptions`) and `2026-12-03-refresh-button.sql` (`price_refreshes`).
 - Catalog: loaded by the "Seed Supabase catalog" workflow (insert-only). Re-run it after adding cards. It also checks that the per-binder migration is in place, without writing anything to `ownership`.
 - Sign-in: email + password. The free tier can't customise email templates, so emailed codes aren't possible, and magic links open in Safari instead of the home-screen app. Email confirmation is off. New sign-ups are turned off once the owner's account exists.
 - First sign-in copies Gen 1 owned cards into Supabase, using the device's "This device only" records if it has any, otherwise the catalog export. That step is insert-only, so it never overwrites anything already there.
@@ -65,7 +68,7 @@ For local development with sync, `.env.local` (gitignored) holds the URL and ano
 
 ## Prices
 
-`.github/workflows/refresh-prices.yml` runs every Monday (or from the Actions tab). It reads the Limitless list view (one search for Gen 1 Pokémon, one per tracked set) and updates English `price_usd`/`price_date` in Supabase, plus a `price_history` row per card. Before Supabase is set up, it's a dry run that only reports changes. Run it locally with `npm run prices -- --dry-run`. Japanese prices are not refreshed.
+`.github/workflows/refresh-prices.yml` runs every Monday (or from the Actions tab). It reads the Limitless list view (one search for Gen 1 Pokémon, one per tracked set) and updates English `price_usd`/`price_date` in Supabase, plus a `price_history` row per card. Each run is logged in `price_refreshes`. Before Supabase is set up, it's a dry run that only reports changes. Run it locally with `npm run prices -- --dry-run`. Japanese prices are not refreshed. The app's Refresh button runs the same refresh on demand (see Price drops).
 
 GitHub pauses scheduled workflows after 60 days with no commits. If that happens, re-enable the workflow from the Actions tab.
 
@@ -73,7 +76,7 @@ GitHub pauses scheduled workflows after 60 days with no commits. If that happens
 
 | Data | Table | Written by |
 |---|---|---|
-| Catalog, prices, price drops | `cards`, `price_history`, `price_drops` | `npm run seed`, the price-refresh and alerts jobs (service key) |
+| Catalog, prices, price drops, refresh log | `cards`, `price_history`, `price_drops`, `price_refreshes` | `npm run seed`, the price-refresh and alerts jobs, the `refresh-prices` function (service key) |
 | Owned, paid (per binder), Gen 1 binder pick | `ownership`, `binder_picks` | the app only, as you (row-level security) |
 | Devices with price alerts on | `push_subscriptions` | the app only, as you; the alerts job reads them and removes expired ones |
 
@@ -86,3 +89,4 @@ A price refresh can't overwrite your owned or paid fields, because they're in ta
 - `npm run seed`: seeds `cards` in Supabase (same as the "Seed Supabase catalog" workflow).
 - `npm run prices`: price refresh (see above).
 - `npm run alerts`: price-drop alerts (see Price drops).
+- `npm run deploy:function`: deploys the Refresh button's Edge Function (see Price drops).

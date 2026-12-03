@@ -50,8 +50,19 @@ function writeStored(key: string, value: string) {
 }
 
 const COLLECTION_KEY = 'gen1-binder:collection'
-/** Date of the newest price drop already looked at, so the bell only shows a dot for new ones. */
-const DROPS_SEEN_KEY = 'gen1-binder:drops-seen'
+/** Price drops already looked at, so the bell only shows a dot for new ones. Each drop by card, day and price:
+ *  the Refresh button can record several in a day, or lower one already recorded. */
+const DROPS_SEEN_KEY = 'gen1-binder:drops-seen:v2'
+/** Before that, the date of the newest drop looked at: anything up to it counts as seen. */
+const DROPS_SEEN_BEFORE_KEY = 'gen1-binder:drops-seen'
+const dropKey = (d: PriceDrop) => `${d.card_id}|${d.drop_date}|${d.to_usd}`
+function readSeen() {
+  try {
+    return new Set<string>(JSON.parse(readStored(DROPS_SEEN_KEY) ?? '[]'))
+  } catch {
+    return new Set<string>()
+  }
+}
 // The Gen 1 key predates other binders; keep it so the saved page survives the update.
 const pageKey = (col: CollectionId) => (col === 'gen1' ? 'gen1-binder:page' : `gen1-binder:page:${col}`)
 
@@ -69,7 +80,8 @@ function BinderApp({ backend }: { backend: Backend }) {
   const data = useCollection(backend)
   const [link, setLink] = useState<Link | null>(() => parseLink(location.search))
   const [colId, setColId] = useState<CollectionId>(() => collectionById(readStored(COLLECTION_KEY) ?? '')?.id ?? 'gen1')
-  const [dropsSeen, setDropsSeen] = useState(() => readStored(DROPS_SEEN_KEY) ?? '')
+  const [dropsSeen, setDropsSeen] = useState(readSeen)
+  const [seenBefore] = useState(() => readStored(DROPS_SEEN_BEFORE_KEY) ?? '')
 
   useEffect(() => writeStored(COLLECTION_KEY, colId), [colId])
 
@@ -123,15 +135,15 @@ function BinderApp({ backend }: { backend: Backend }) {
     }
     const saving = (d: PriceDrop) => d.from_usd - d.to_usd
     items.sort((a, b) => b.drop.drop_date.localeCompare(a.drop.drop_date) || saving(b.drop) - saving(a.drop))
-    return { byCard, items, unseen: items.filter((it) => it.drop.drop_date > dropsSeen).length }
-  }, [data.drops, views, colId, dropsSeen])
+    return { byCard, items, unseen: items.filter((it) => it.drop.drop_date > seenBefore && !dropsSeen.has(dropKey(it.drop))).length }
+  }, [data.drops, views, colId, dropsSeen, seenBefore])
 
   const markDropsSeen = () => {
-    const newest = drops.items[0]?.drop.drop_date
-    if (newest && newest > dropsSeen) {
-      setDropsSeen(newest)
-      writeStored(DROPS_SEEN_KEY, newest)
-    }
+    if (!drops.unseen) return
+    // Only what's listed now, so drops older than the list's four weeks fall out.
+    const keys = drops.items.map((it) => dropKey(it.drop))
+    setDropsSeen(new Set(keys))
+    writeStored(DROPS_SEEN_KEY, JSON.stringify(keys))
   }
 
   // Remount per binder so page, open sheets and modes start fresh for each.
@@ -214,9 +226,10 @@ function BinderView({ views, colId, onSwitch, backend, data, drops, onDropsSeen,
     window.setTimeout(() => setFlashSeq((s) => (s === seq ? null : s)), 1800)
   }
 
+  // Including drops that arrive while the list is open (the Refresh button): they're on screen.
   useEffect(() => {
     if (dropsOpen) onDropsSeen()
-  }, [dropsOpen]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dropsOpen, drops.items]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Open what a notification (or the drops list) points at, once this binder is showing.
   useEffect(() => {
@@ -300,7 +313,13 @@ function BinderView({ views, colId, onSwitch, backend, data, drops, onDropsSeen,
       />
       <JumpTo open={jumpOpen} collection={col} slots={slots} onClose={() => setJumpOpen(false)} onPick={jumpTo} />
       <Planner open={planOpen} collection={col} slots={slots} onClose={() => setPlanOpen(false)} onSetOwned={(ids, v) => data.setOwnedMany(colId, ids, v)} />
-      <PriceDrops open={dropsOpen} items={drops.items} onClose={() => setDropsOpen(false)} onPick={(it) => onFollow({ col: it.cols[0].id, card: it.card.id })} />
+      <PriceDrops
+        open={dropsOpen}
+        items={drops.items}
+        refresh={data.refreshPrices && { at: data.refreshedAt, run: data.refreshPrices }}
+        onClose={() => setDropsOpen(false)}
+        onPick={(it) => onFollow({ col: it.cols[0].id, card: it.card.id })}
+      />
       <CollectionMenu open={menuOpen} views={views} current={colId} onClose={() => setMenuOpen(false)} onPick={onSwitch} />
     </div>
   )

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { collections, seedOwnership, type CollectionId, type Ownership, type PriceDrop, type Prices } from './catalog'
-import { readCache, writeCache, type Backend, type Owns } from './store'
+import { readCache, writeCache, type Backend, type Owns, type RefreshResult } from './store'
 
 export type SyncStatus = 'loading' | 'synced' | 'saving' | 'offline' | 'error'
 
@@ -12,6 +12,7 @@ export function useCollection(backend: Backend) {
   const [owns, setOwns] = useState<Owns>(cached?.owns ?? seedOwns())
   const [prices, setPrices] = useState<Prices | null>(cached?.prices ?? null)
   const [drops, setDrops] = useState<PriceDrop[]>(cached?.drops ?? [])
+  const [refreshedAt, setRefreshedAt] = useState<string | null>(cached?.refreshedAt ?? null)
   const [status, setStatus] = useState<SyncStatus>('loading')
   const [error, setError] = useState<string | null>(null)
   const pending = useRef(0)
@@ -23,6 +24,7 @@ export function useCollection(backend: Backend) {
       setOwns(data.owns)
       setPrices(data.prices)
       setDrops(data.drops)
+      setRefreshedAt(data.refreshedAt)
       setStatus('synced')
       setError(null)
     } catch (e) {
@@ -50,8 +52,8 @@ export function useCollection(backend: Backend) {
   }, [owns])
 
   useEffect(() => {
-    if (backend.kind === 'supabase' && status === 'synced') writeCache({ owns, prices, drops })
-  }, [backend, owns, prices, drops, status])
+    if (backend.kind === 'supabase' && status === 'synced') writeCache({ owns, prices, drops, refreshedAt })
+  }, [backend, owns, prices, drops, refreshedAt, status])
 
   /** Apply locally first, then persist; roll back if the save fails. Resolves to whether it saved. */
   const mutate = useCallback(
@@ -122,5 +124,18 @@ export function useCollection(backend: Backend) {
       () => backend.setPick(col, seq, id),
     )
 
-  return { owns, prices, drops, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
+  /** Fetch current prices now, then load them (and any drops it found). Null when this copy can't. */
+  const refreshPrices = useMemo(
+    () =>
+      backend.refreshPrices
+        ? async (): Promise<RefreshResult> => {
+            const result = await backend.refreshPrices!()
+            await reload()
+            return result
+          }
+        : null,
+    [backend, reload],
+  )
+
+  return { owns, prices, drops, refreshedAt, refreshPrices, status, error, dismissError: () => setError(null), setOwned, setOwnedMany, setPaid, setPick }
 }

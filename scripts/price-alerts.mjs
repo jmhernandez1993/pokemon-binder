@@ -16,10 +16,9 @@ import { pathToFileURL } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import * as webpush from 'web-push'
 import { allBinders, allCatalogCards } from './lib/catalogs.mjs'
+import { MIN_DROP, MIN_PRICE, cents, isDrop } from '../supabase/functions/_shared/prices.mjs'
 
-// Keep in step with the rule the app describes (src/components/PriceDrops.tsx).
-export const MIN_PRICE = 15 // last week's price, USD
-export const MIN_DROP = 0.15
+export { MIN_DROP, MIN_PRICE }
 // Compare with the latest price at least this many days older: a week, with slack for a late run.
 const WEEK_DAYS = 6
 
@@ -28,7 +27,6 @@ const dryRun = process.argv.includes('--dry-run')
 const test = process.env.TEST_ALERT === 'true' || process.argv.includes('--test')
 
 const addDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
-const cents = (usd) => Math.round(Number(usd) * 100)
 const usd = (n) => `$${Number(n).toFixed(2)}`
 const pct = (d) => Math.round((1 - d.to_usd / d.from_usd) * 100)
 
@@ -45,11 +43,8 @@ export function findDrops(history, date) {
     const now = points.find((p) => p.price_date === date)
     const before = points.filter((p) => p.price_date <= cutoff).sort((a, b) => b.price_date.localeCompare(a.price_date))[0]
     if (!now || !before) continue
-    const from = cents(before.price_usd)
-    const to = cents(now.price_usd)
-    // In whole cents so a drop of exactly MIN_DROP counts.
-    if (from >= MIN_PRICE * 100 && to * 100 <= from * (100 - MIN_DROP * 100)) {
-      drops.push({ card_id, drop_date: date, from_date: before.price_date, from_usd: from / 100, to_usd: to / 100 })
+    if (isDrop(before.price_usd, now.price_usd)) {
+      drops.push({ card_id, drop_date: date, from_date: before.price_date, from_usd: cents(before.price_usd) / 100, to_usd: cents(now.price_usd) / 100 })
     }
   }
   return drops
@@ -133,7 +128,7 @@ async function main() {
     db.from('price_history').select('card_id, price_date, price_usd').gte('price_date', addDays(date, -35)).order('card_id').order('price_date'),
   )
   const found = findDrops(history, date)
-  // A card already recorded this week (an earlier run today, or a mid-week run) isn't news.
+  // A card already recorded this week (an earlier run today, or the app's Refresh button) isn't news.
   const recent = await all(() => db.from('price_drops').select('card_id').gt('drop_date', addDays(date, -7)).order('card_id').order('drop_date'))
   const seen = new Set(recent.map((r) => r.card_id))
   const fresh = found.filter((d) => !seen.has(d.card_id))

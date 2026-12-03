@@ -911,7 +911,43 @@ dialog::backdrop {
 /* ---------- Price drops ---------- */
 
 .drops-rule {
-  margin: 6px 0 0;
+  margin: 10px 0 0;
+}
+.refresh {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+.refresh-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.btn-soft {
+  flex: none;
+  gap: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.refresh-result {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14px;
+}
+.refresh-result.found {
+  background: var(--good-soft);
+  font-weight: 600;
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .alert-box {
   display: grid;

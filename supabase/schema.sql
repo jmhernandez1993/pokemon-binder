@@ -2,7 +2,8 @@
 -- An existing database from before set binders needs supabase/migrations/2026-11-07-binders.sql instead.
 --
 -- Two kinds of data live in separate tables on purpose:
---   * cards, price_history, price_drops : catalog + prices. Written only by scripts (service role key).
+--   * cards, price_history, price_drops, price_refreshes : catalog + prices. Written only by scripts and the
+--     refresh-prices function (service role key).
 --   * ownership, binder_picks, push_subscriptions : YOUR records. Written only by the app, as you.
 -- A price refresh or catalog re-seed has no write access path to ownership/paid fields.
 
@@ -32,15 +33,25 @@ create table if not exists public.price_history (
   primary key (card_id, price_date)
 );
 
--- Weekly price drops on cards of $15+ (scripts/price-alerts.mjs), shown in the app and sent as alerts.
+-- Price drops on cards of $15+, shown in the app: weekly ones (scripts/price-alerts.mjs, also sent as alerts)
+-- and ones the app's Refresh button finds (supabase/functions/refresh-prices).
 create table if not exists public.price_drops (
   card_id    text not null references public.cards (id) on delete cascade,
   drop_date  date not null,           -- the refresh that saw the lower price
-  from_date  date not null,           -- the price a week earlier it's compared with
+  from_date  date not null,           -- the earlier price: a week before, or the last refresh (Refresh button)
   from_usd   numeric(10, 2) not null,
   to_usd     numeric(10, 2) not null,
   primary key (card_id, drop_date)
 );
+
+-- Every price refresh, weekly or from the app's Refresh button: the app shows the latest.
+create table if not exists public.price_refreshes (
+  id     bigint generated always as identity primary key,
+  at     timestamptz not null default now(),
+  kind   text not null check (kind in ('weekly', 'manual')),
+  cards  integer not null            -- prices updated
+);
+create index if not exists price_refreshes_at on public.price_refreshes (at desc);
 
 -- One row per binder per card: each binder tracks its own copy ('gen1', '30c', ...).
 create table if not exists public.ownership (
@@ -77,6 +88,7 @@ alter table public.price_history  enable row level security;
 alter table public.ownership      enable row level security;
 alter table public.binder_picks   enable row level security;
 alter table public.price_drops    enable row level security;
+alter table public.price_refreshes enable row level security;
 alter table public.push_subscriptions enable row level security;
 
 drop policy if exists "cards readable" on public.cards;
@@ -87,6 +99,9 @@ create policy "history readable" on public.price_history for select to authentic
 
 drop policy if exists "drops readable" on public.price_drops;
 create policy "drops readable" on public.price_drops for select to authenticated using (true);
+
+drop policy if exists "refreshes readable" on public.price_refreshes;
+create policy "refreshes readable" on public.price_refreshes for select to authenticated using (true);
 
 drop policy if exists "own rows" on public.ownership;
 create policy "own rows" on public.ownership for all to authenticated

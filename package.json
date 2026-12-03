@@ -12,7 +12,8 @@
     "icons": "node scripts/make-icons.mjs",
     "seed": "node scripts/seed-cards.mjs",
     "prices": "node scripts/refresh-prices.mjs",
-    "alerts": "node scripts/price-alerts.mjs"
+    "alerts": "node scripts/price-alerts.mjs",
+    "deploy:function": "node scripts/deploy-function.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

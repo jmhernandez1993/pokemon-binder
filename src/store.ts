@@ -9,6 +9,20 @@ export interface Loaded {
   prices: Prices | null
   /** Recent price drops (last four weeks), newest first. Empty without Supabase. */
   drops: PriceDrop[]
+  /** When prices were last refreshed (weekly job or the Refresh button); null if unknown. */
+  refreshedAt: string | null
+}
+
+/** What a press of Refresh did (supabase/functions/refresh-prices). */
+export interface RefreshResult {
+  /** 'recent': prices were refreshed minutes ago, so they weren't fetched again. */
+  status: 'done' | 'recent'
+  /** When prices were refreshed: just now, or that recent refresh. */
+  at: string
+  /** The refresh this one was compared with. */
+  since?: string | null
+  /** Cards that dropped since then, on any card (the app shows the ones still needed). */
+  drops?: PriceDrop[]
 }
 
 /**
@@ -24,6 +38,8 @@ export interface Backend {
   setOwnedMany(col: CollectionId, cardIds: string[], owned: boolean): Promise<void>
   setPaid(col: CollectionId, cardId: string, paid: number | null): Promise<void>
   setPick(col: CollectionId, seq: number, cardId: string | null): Promise<void>
+  /** Fetch current prices now. Synced copies only: prices live in Supabase. */
+  refreshPrices?(): Promise<RefreshResult>
 }
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -54,10 +70,13 @@ const allOwns = (make: (id: CollectionId) => Ownership) => Object.fromEntries(co
 
 /** Last successful load, so the binder paints instantly before the network answers. */
 export function readCache(): Loaded | null {
-  const c = readJSON<{ owns: Partial<Owns>; prices: Prices | null; drops?: PriceDrop[] }>(CACHE_KEY)
-  return c && { owns: allOwns((id) => c.owns[id] ?? emptyOwnership()), prices: c.prices, drops: c.drops ?? [] }
+  const c = readJSON<{ owns: Partial<Owns>; prices: Prices | null; drops?: PriceDrop[]; refreshedAt?: string | null }>(CACHE_KEY)
+  return c && { owns: allOwns((id) => c.owns[id] ?? emptyOwnership()), prices: c.prices, drops: c.drops ?? [], refreshedAt: c.refreshedAt ?? null }
 }
 export const writeCache = (v: Loaded) => writeJSON(CACHE_KEY, v)
+
+/** Amounts arrive as strings (Postgres numeric). */
+const numericDrop = (r: PriceDrop): PriceDrop => ({ card_id: r.card_id, drop_date: r.drop_date, from_usd: Number(r.from_usd), to_usd: Number(r.to_usd) })
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
 
@@ -73,7 +92,7 @@ export function localBackend(): Backend {
     async load() {
       const owns = allOwns(get)
       for (const c of collections) writeJSON(localKey(c.id), owns[c.id])
-      return { owns, prices: null, drops: [] }
+      return { owns, prices: null, drops: [], refreshedAt: null }
     },
     async setOwned(col, id, owned) {
       update(col, (o) => {
@@ -115,11 +134,12 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
   return {
     kind: 'supabase',
     async load() {
-      const [ownRes, picksRes, cardsRes, dropsRes] = await Promise.all([
+      const [ownRes, picksRes, cardsRes, dropsRes, refreshRes] = await Promise.all([
         db.from('ownership').select(ownCols),
         db.from('binder_picks').select('dex, card_id'),
         db.from('cards').select('id, price_usd, price_date'),
         db.from('price_drops').select('card_id, drop_date, from_usd, to_usd').gte('drop_date', daysAgo(28)).order('drop_date', { ascending: false }),
+        db.from('price_refreshes').select('at').order('at', { ascending: false }).limit(1),
       ])
       check(ownRes)
       check(picksRes)
@@ -160,8 +180,18 @@ export function supabaseBackend(db: SupabaseClient, session: Session): Backend {
         for (const r of cardsRes.data) prices[r.id] = { price_usd: r.price_usd == null ? null : Number(r.price_usd), price_date: r.price_date }
       }
       // Drops are extra: a database without the price-alerts migration just has none.
-      const drops = (dropsRes.data ?? []).map((r) => ({ ...r, from_usd: Number(r.from_usd), to_usd: Number(r.to_usd) }))
-      return { owns, prices, drops }
+      const drops = (dropsRes.data ?? []).map(numericDrop)
+      return { owns, prices, drops, refreshedAt: refreshRes.data?.[0]?.at ?? null }
+    },
+    async refreshPrices() {
+      const { data, error } = await db.functions.invoke<RefreshResult>('refresh-prices', { body: {} })
+      if (error) {
+        // The function explains itself in the body (e.g. "Limitless had prices for only…"); a network failure doesn't.
+        const res: unknown = error.context
+        const body = res instanceof Response ? await res.json().catch(() => null) : null
+        throw new Error(body?.error ?? (navigator.onLine ? "Couldn't refresh prices. Try again in a bit." : "You're offline."))
+      }
+      return { ...data!, drops: (data!.drops ?? []).map(numericDrop) }
     },
     // Each write names only the column it changes, so an upsert never clobbers the other field.
     async setOwned(collection, card_id, owned) {

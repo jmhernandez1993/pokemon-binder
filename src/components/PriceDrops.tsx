@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { imageUrl, usd, type Card, type Collection, type PriceDrop } from '../catalog'
 import { disablePush, enablePush, isIOS, pushState, type PushState } from '../push'
+import type { RefreshResult } from '../store'
 
 /** A recent drop on a card that's still missing from one or more binders. */
 export interface DropItem {
@@ -13,11 +14,13 @@ export interface DropItem {
 interface Props {
   open: boolean
   items: DropItem[]
+  /** When prices were last refreshed, and the Refresh button's action; null hides both (no synced prices). */
+  refresh: { at: string | null; run: () => Promise<RefreshResult> } | null
   onClose: () => void
   onPick: (item: DropItem) => void
 }
 
-// The rule scripts/price-alerts.mjs applies (MIN_DROP, MIN_PRICE). Keep the two in step.
+// The rule in supabase/functions/_shared/prices.mjs (MIN_DROP, MIN_PRICE). Keep the two in step.
 const MIN_DROP_PCT = 15
 const MIN_PRICE = 15
 
@@ -29,8 +32,23 @@ const where = (it: DropItem) =>
   [`${it.card.set_name} ${it.card.number}`, ...it.cols.filter((c) => !it.card.set_name.startsWith(c.name)).map((c) => `for ${c.name}`)].join(' · ')
 const fmtDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
-export function PriceDrops({ open, items, onClose, onPick }: Props) {
+/** "just now", "12 min ago", "today at 3:54 PM", "yesterday at 9:10 AM", "Dec 1 at 3:54 AM". */
+function stamp(iso: string) {
+  const t = new Date(iso)
+  const mins = Math.floor((Date.now() - t.getTime()) / 60_000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins} min ago`
+  const time = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  if (t.toDateString() === new Date().toDateString()) return `today at ${time}`
+  if (t.toDateString() === new Date(Date.now() - 86_400_000).toDateString()) return `yesterday at ${time}`
+  return `${t.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} at ${time}`
+}
+
+export function PriceDrops({ open, items, refresh, onClose, onPick }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<RefreshResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const d = dialog.current
@@ -39,8 +57,39 @@ export function PriceDrops({ open, items, onClose, onPick }: Props) {
     if (!open && d.open) d.close()
   }, [open])
 
+  const runRefresh = async () => {
+    setBusy(true)
+    setResult(null)
+    setError(null)
+    try {
+      setResult(await refresh!.run())
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // What this refresh found among the cards still needed: marked "New" in the list.
+  const fresh = new Set(result?.status === 'done' ? (result.drops ?? []).map((d) => d.card_id) : [])
+  const found = items.filter((it) => fresh.has(it.card.id)).length
+  const since = result?.since ? `the last refresh (${stamp(result.since)})` : 'the last refresh'
+  const summary = !result
+    ? null
+    : result.status === 'recent'
+      ? `Prices were refreshed ${stamp(result.at)}, so they're already current.`
+      : found
+        ? `${found === 1 ? '1 card' : `${found} cards`} you need dropped ${MIN_DROP_PCT}% or more since ${since}. ${found === 1 ? "It's" : "They're"} marked New below.`
+        : `No cards you need dropped ${MIN_DROP_PCT}% or more since ${since}.`
+
+  const close = () => {
+    setResult(null)
+    setError(null)
+    onClose()
+  }
+
   return (
-    <dialog ref={dialog} className="sheet drops" aria-labelledby="drops-title" onClose={onClose} onClick={(e) => e.target === dialog.current && dialog.current.close()}>
+    <dialog ref={dialog} className="sheet drops" aria-labelledby="drops-title" onClose={close} onClick={(e) => e.target === dialog.current && dialog.current.close()}>
       <div className="sheet-body">
         <div className="sheet-head">
           <div>
@@ -50,8 +99,32 @@ export function PriceDrops({ open, items, onClose, onPick }: Props) {
             ✕
           </button>
         </div>
+        {refresh && (
+          <div className="refresh">
+            <div className="refresh-row">
+              <span className="muted small">{busy ? 'Getting current prices, about 15 seconds…' : refresh.at ? `Prices updated ${stamp(refresh.at)}` : 'Prices update every Monday.'}</span>
+              <button className="btn btn-soft" onClick={() => void runRefresh()} disabled={busy}>
+                <svg className={busy ? 'spin' : undefined} viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                  <path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                {busy ? 'Refreshing' : 'Refresh'}
+              </button>
+            </div>
+            {summary && (
+              <p className={`refresh-result${found ? ' found' : ''}`} role="alert">
+                {summary}
+              </p>
+            )}
+            {error && (
+              <p className="small error-text" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
         <p className="muted small drops-rule">
-          Cards you still need that dropped {MIN_DROP_PCT}% or more in a week, from {usd(MIN_PRICE, 0)} up. Checked every Monday when prices refresh.
+          Cards you still need that dropped {MIN_DROP_PCT}% or more, from {usd(MIN_PRICE, 0)} up: checked every Monday against the week before, and when you
+          refresh, against the last refresh.
         </p>
 
         {open && <Alerts />}
@@ -67,6 +140,7 @@ export function PriceDrops({ open, items, onClose, onPick }: Props) {
                   <span className="drop-info">
                     <span className="drop-name">
                       {shortName(it.card)} <span className="tag tag-good">−{pct(it.drop)}%</span>
+                      {fresh.has(it.card.id) && <span className="tag tag-accent">New</span>}
                     </span>
                     <span className="muted small">{where(it)}</span>
                   </span>
